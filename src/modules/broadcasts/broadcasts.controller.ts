@@ -14,7 +14,17 @@
  * botda — `telegramId` bo'yicha topilgan xodim.
  */
 
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from "@nestjs/common";
 
 import {
   BotOnly,
@@ -36,10 +46,23 @@ import {
   ListRecipientsQuery,
   PreviewBroadcastDto,
 } from "./dto/broadcasts.dto";
+import {
+  BotScheduleActiveDto,
+  BotScheduleDto,
+  BotScheduleIdDto,
+  CreateScheduleDto,
+  ListSchedulesQuery,
+  SetScheduleActiveDto,
+  UpdateScheduleDto,
+} from "./dto/schedules.dto";
+import { SchedulesService } from "./schedules.service";
 
 @Controller("broadcasts")
 export class BroadcastsController {
-  constructor(private readonly broadcasts: BroadcastsService) {}
+  constructor(
+    private readonly broadcasts: BroadcastsService,
+    private readonly schedules: SchedulesService,
+  ) {}
 
   @Get()
   @RequirePermissions("broadcast.send")
@@ -83,6 +106,69 @@ export class BroadcastsController {
   @RequirePermissions("broadcast.send")
   create(@Body() dto: CreateBroadcastDto, @CurrentUser() user: RequestUser) {
     return this.broadcasts.create(dto, toScope(user), "panel");
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  TAKRORIY TARQATMA — QOIDALAR
+  // ═══════════════════════════════════════════════════════════════
+
+  /**
+   * ⚠️ HAMMA `schedules` YO'LI `:id` DAN OLDIN TURISHI SHART:
+   * NestJS yo'llarni E'LON TARTIBIDA solishtiradi va pastda
+   * qolsa, "schedules" so'zi tarqatma `id` si bo'lib o'qilardi —
+   * javob 404 bo'lib, sababi ko'rinmasdi (`@Post("test")` va
+   * `export/unassigned-groups` dagi ayni tuzoq).
+   */
+  @Get("schedules")
+  @RequirePermissions("broadcast.send")
+  listSchedules(@CurrentUser() user: RequestUser, @Query() query: ListSchedulesQuery) {
+    return this.schedules.list(toScope(user), query);
+  }
+
+  @Post("schedules")
+  @RequirePermissions("broadcast.send")
+  createSchedule(@Body() dto: CreateScheduleDto, @CurrentUser() user: RequestUser) {
+    return this.schedules.create(dto, toScope(user));
+  }
+
+  @Get("schedules/:id")
+  @RequirePermissions("broadcast.send")
+  findSchedule(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.schedules.findOne(id, toScope(user));
+  }
+
+  @Patch("schedules/:id")
+  @RequirePermissions("broadcast.send")
+  updateSchedule(
+    @Param("id") id: string,
+    @Body() dto: UpdateScheduleDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.schedules.update(id, dto, toScope(user));
+  }
+
+  /**
+   * TO'XTATADI YOKI QAYTA YOQADI.
+   *
+   * ⚠️ O'CHIRISHDAN ALOHIDA AMAL: to'xtatish qaytarib bo'ladigan
+   * qaror, o'chirish esa yo'q. Bitta tugmada bo'lsa, "bir kunga
+   * to'xtatib qo'yaman" degan odam qoidani butunlay yo'qotardi.
+   */
+  @Post("schedules/:id/active")
+  @HttpCode(200)
+  @RequirePermissions("broadcast.send")
+  setScheduleActive(
+    @Param("id") id: string,
+    @Body() dto: SetScheduleActiveDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.schedules.setActive(id, dto.isActive, toScope(user));
+  }
+
+  @Delete("schedules/:id")
+  @RequirePermissions("broadcast.send")
+  removeSchedule(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.schedules.remove(id, toScope(user));
   }
 
   /**
@@ -157,6 +243,7 @@ export class BotAdminController {
   constructor(
     private readonly admins: BotAdminService,
     private readonly broadcasts: BroadcastsService,
+    private readonly schedules: SchedulesService,
   ) {}
 
   /**
@@ -255,6 +342,56 @@ export class BotAdminController {
   async cancel(@Body() dto: BotBroadcastIdDto) {
     const admin = await this.admins.resolve(dto.telegramId);
     return this.broadcasts.cancel(dto.broadcastId, admin.scope);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  TAKRORIY TARQATMA — BOTDAN
+  // ═══════════════════════════════════════════════════════════════
+
+  /**
+   * ⚠️ `broadcasts/schedules*` `broadcasts/:id` DAN OLDIN:
+   * ikkalasi ham ikki bo'lakli va NestJS birinchi mos kelganini
+   * oladi — pastda qolsa, "schedules" so'zi tarqatma id'si bo'lib
+   * o'qilardi.
+   *
+   * ⚠️ BOTDA HAM BOR, CHUNKI PANEL HAR DOIM QO'L OSTIDA EMAS:
+   * rais telefonida "ertalabki e'lon chiqdimi, keyingisi
+   * qachon" degan savolga javob kerak bo'ladi. Xizmat esa
+   * AYNI (`SchedulesService`) — nusxa yozilsa, vaqt hisobi ikki
+   * joyda ajralib ketardi.
+   */
+  @BotOnly()
+  @Post("broadcasts/schedules/list")
+  @HttpCode(200)
+  async listSchedules(@Body() dto: BotAdminDto) {
+    const admin = await this.admins.resolve(dto.telegramId);
+    return this.schedules.list(admin.scope, {});
+  }
+
+  @BotOnly()
+  @Post("broadcasts/schedules/active")
+  @HttpCode(200)
+  async setScheduleActive(@Body() dto: BotScheduleActiveDto) {
+    const admin = await this.admins.resolve(dto.telegramId);
+    return this.schedules.setActive(dto.scheduleId, dto.isActive, admin.scope);
+  }
+
+  @BotOnly()
+  @Post("broadcasts/schedules/delete")
+  @HttpCode(200)
+  async removeSchedule(@Body() dto: BotScheduleIdDto) {
+    const admin = await this.admins.resolve(dto.telegramId);
+    return this.schedules.remove(dto.scheduleId, admin.scope);
+  }
+
+  @BotOnly()
+  @Post("broadcasts/schedules")
+  async createSchedule(@Body() dto: BotScheduleDto) {
+    const admin = await this.admins.resolve(dto.telegramId);
+
+    const { telegramId: _admin, ...content } = dto;
+
+    return this.schedules.create(content, admin.scope);
   }
 
   @BotOnly()

@@ -129,11 +129,13 @@ model District {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  mahallas      Mahalla[]
-  users         User[]
-  citizens      Citizen[]
-  announcements Announcement[]
-  broadcasts    Broadcast[]
+  mahallas           Mahalla[]
+  assignees          DistrictAssignee[]
+  users              User[]
+  citizens           Citizen[]
+  announcements      Announcement[]
+  broadcasts         Broadcast[]
+  broadcastSchedules BroadcastSchedule[]
 
   @@index([isArchived, sortOrder])
   @@map("districts")
@@ -190,12 +192,12 @@ model Mahalla {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  district   District          @relation(fields: [districtId], references: [id], onDelete: Restrict)
-  groups     TelegramGroup[]
-  issues     Issue[]
-  citizens   Citizen[]
-  assignees  MahallaAssignee[]
-  broadcasts Broadcast[]
+  district           District            @relation(fields: [districtId], references: [id], onDelete: Restrict)
+  groups             TelegramGroup[]
+  issues             Issue[]
+  citizens           Citizen[]
+  broadcasts         Broadcast[]
+  broadcastSchedules BroadcastSchedule[]
 
   @@index([districtId, isArchived, sortOrder])
   @@map("mahallas")
@@ -281,18 +283,20 @@ model User {
 
   district District? @relation(fields: [districtId], references: [id], onDelete: SetNull)
 
-  officialGroups   TelegramGroup[]   @relation("GroupOfficialBy")
-  guardedGroups    TelegramGroup[]   @relation("GroupGuardBy")
-  attachedSignals  GroupSignal[]     @relation("SignalAttachedBy")
-  dismissedSignals GroupSignal[]     @relation("SignalDismissedBy")
-  authoredIssues   Issue[]           @relation("IssueAuthor")
-  assignedIssues   Issue[]           @relation("IssueAssignee")
-  reviewedIssues   Issue[]           @relation("IssueReviewedBy")
-  issueComments    IssueComment[]
-  sessions         Session[]
-  assignmentRules  MahallaAssignee[] @relation("AssignmentRuleUser")
-  createdRules     MahallaAssignee[] @relation("AssignmentRuleAuthor")
-  broadcasts       Broadcast[]
+  officialGroups     TelegramGroup[]     @relation("GroupOfficialBy")
+  guardedGroups      TelegramGroup[]     @relation("GroupGuardBy")
+  attachedSignals    GroupSignal[]       @relation("SignalAttachedBy")
+  dismissedSignals   GroupSignal[]       @relation("SignalDismissedBy")
+  authoredIssues     Issue[]             @relation("IssueAuthor")
+  assignedIssues     Issue[]             @relation("IssueAssignee")
+  reviewedIssues     Issue[]             @relation("IssueReviewedBy")
+  issueComments      IssueComment[]
+  sessions           Session[]
+  assignmentRules    DistrictAssignee[]  @relation("AssignmentRuleUser")
+  createdRules       DistrictAssignee[]  @relation("AssignmentRuleAuthor")
+  broadcasts         Broadcast[]
+  /// Shu xodim yaratgan takroriy tarqatma qoidalari.
+  broadcastSchedules BroadcastSchedule[] @relation("BroadcastScheduleAuthor")
 
   @@index([role, isArchived])
   @@index([districtId])
@@ -756,7 +760,7 @@ model IssueCategory {
   parent    IssueCategory?    @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
   children  IssueCategory[]   @relation("CategoryTree")
   issues    Issue[]
-  assignees MahallaAssignee[]
+  assignees DistrictAssignee[]
 
   /// ⚠️ AI TAXMINLARI — `issues` BILAN BIR XIL EMAS. Bu yo'nalishga
   /// TEGISHLI deb TAXMIN qilingan signallar; ularning bir qismi
@@ -1474,34 +1478,35 @@ model Announcement {
 }
 
 // ══════════════════════════════════════════════════════════════════════
-//  IJROCHI QOIDASI — MFY × YO'NALISH → XODIM
+//  IJROCHI QOIDASI — TUMAN × YO'NALISH → XODIM
 // ══════════════════════════════════════════════════════════════════════
 
-/// AVTOMATIK IJROCHI BIRIKTIRISH QOIDASI.
+/// IJROCHI QOIDASI — TUMAN × YO'NALISH → XODIM.
 ///
-/// ── NIMA UCHUN ALOHIDA JADVAL ───────────────────────────────────────
+/// ⚠️ AVVAL QOIDA **MFY** DARAJASIDA EDI (`mahalla_assignees`,
+/// `@@unique([mahallaId, categoryId])`) va u **olib tashlandi**.
+/// Sabab amaliy: viloyatda **878 MFY** va 22 ta eng aniq yo'nalish
+/// bor, ya'ni to'liq jadval **19 000 ga yaqin** katakcha bo'lardi va
+/// uni hech kim oxirigacha to'ldirmasdi. To'ldirilmagan katakcha esa
+/// avtomatik taqsimotni JIMGINA o'chirib qo'yadi — murojaat ijrochisiz
+/// navbatda qolardi va panelda hammasi joyidek ko'rinardi.
 ///
-/// ⚠️ QOIDA `Issue` DA SAQLANMAYDI va saqlanishi ham mumkin emas:
-/// murojaat yaratilayotganda ijrochi hali NOMA'LUM — aynan shu jadval
-/// uni aytib beradi. Teskarisi ham to'g'ri: qoida keyin
-/// o'zgartirilsa, ALLAQACHON yaratilgan murojaatning ijrochisi
-/// O'ZGARMAYDI (`Issue.assigneeId` — nusxa, jonli havola emas).
-/// Bo'lmasa, o'tgan oy kim ishlaganini bilib bo'lmay qolardi.
+/// Tuman darajasida esa jadval **16 × 22** — bir kunda to'ldiriladi va
+/// amalda javob ham shu darajada ma'lum: ichimlik suvi bilan tumandagi
+/// «Suvoqova» filiali shug'ullanadi, har MFY da alohida odam yo'q.
 ///
-/// ⚠️ KALIT — MFY VA YO'NALISH BIRGALIKDA. "Chilonzor 12-MFY dagi
-/// suv muammosi — Aliyev" degan qoida shu ikki ustunda turadi.
-/// Faqat MFY bo'yicha qoida bo'lsa, bitta odamga MFY ning HAMMA
-/// muammosi tushardi; faqat yo'nalish bo'yicha bo'lsa, viloyatdagi
-/// barcha suv muammosi bitta xodimga ketardi.
+/// ⚠️ KALIT — TUMAN VA YO'NALISH BIRGALIKDA. Faqat tuman bo'yicha
+/// qoida bo'lsa, bitta odamga tumanning HAMMA muammosi tushardi;
+/// faqat yo'nalish bo'yicha bo'lsa, viloyatdagi barcha suv muammosi
+/// bitta xodimga ketardi.
 ///
-/// ⚠️ BITTA JUFTLIKKA BITTA IJROCHI (`@@unique`): ikkitasi bo'lsa
-/// "qaysi biri" degan savol har murojaatda TASODIFIY hal bo'lardi.
-/// Bitta xodim bir nechta yo'nalishga biriktirilishi esa mumkin —
-/// bu oddiy holat (har qatorga bitta yo'nalish).
-model MahallaAssignee {
+/// ⚠️ MUROJAAT BARIBIR MFY NI SAQLAYDI (`Issue.mahallaId`): qoida
+/// tuman darajasida, hisobot esa MFY darajasida qoladi. Ikkisi boshqa
+/// savolga javob beradi.
+model DistrictAssignee {
   id String @id @default(cuid())
 
-  mahallaId  String @map("mahalla_id")
+  districtId String @map("district_id")
   categoryId String @map("category_id")
 
   /// ⚠️ XODIM, FUQARO EMAS: ijrochi panelga kiradigan `User`.
@@ -1510,7 +1515,7 @@ model MahallaAssignee {
 
   /// ⚠️ IXTIYORIY MUDDAT: berilgan bo'lsa, murojaatning `dueAt` i
   /// yo'nalishning umumiy SLA'si o'rniga shundan hisoblanadi — bir
-  /// MFY da suv muammosi tezroq hal bo'lishi mumkin.
+  /// tumanda suv muammosi tezroq hal bo'lishi mumkin.
   slaHours Int? @map("sla_hours")
 
   isActive Boolean @default(true) @map("is_active")
@@ -1519,15 +1524,15 @@ model MahallaAssignee {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  mahalla  Mahalla       @relation(fields: [mahallaId], references: [id], onDelete: Cascade)
+  district District      @relation(fields: [districtId], references: [id], onDelete: Cascade)
   category IssueCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   user     User          @relation("AssignmentRuleUser", fields: [userId], references: [id], onDelete: Cascade)
   author   User?         @relation("AssignmentRuleAuthor", fields: [createdBy], references: [id], onDelete: SetNull)
 
-  @@unique([mahallaId, categoryId])
+  @@unique([districtId, categoryId])
   @@index([userId])
   @@index([categoryId])
-  @@map("mahalla_assignees")
+  @@map("district_assignees")
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -1653,6 +1658,136 @@ enum BroadcastParseMode {
   html
 }
 
+/// TAKRORIY TARQATMA — QOIDA, YUBORILGAN XABAR EMAS.
+///
+/// ⚠️ `Broadcast` GA QO'SHILMADI va bu eng muhim qaror:
+/// `Broadcast` — APPEND-ONLY dalil ("bu xabar 1 200 kishiga
+/// ketdi"). Takrorlanish o'sha qatorga qo'shilsa, HAR aylanishda
+/// uning sonlari qayta yozilardi — ya'ni "kecha nechta odam
+/// oldi" degan savolga javob YO'QOLARDI va yetkazish jurnali
+/// aralashib ketardi.
+///
+/// Shuning uchun jadval ALOHIDA: u har ishga tushganda YANGI
+/// `Broadcast` yozuvini yaratadi. Natijada har yuborishning o'z
+/// soni, o'z jurnali va o'z vaqti bo'ladi.
+model BroadcastSchedule {
+  id String @id @default(cuid())
+
+  /// Panel ro'yxatidagi nom — "Har kuni ertalabki e'lon".
+  title String?
+
+  /// ── MAZMUN — `Broadcast` DAGI MAYDONLARNING KO'ZGUSI ────
+  ///
+  /// ⚠️ NUSXA, HAVOLA EMAS: qoida ishga tushganda mazmun
+  /// SHU yerdan ko'chiriladi. Namuna `Broadcast` ga havola
+  /// qilinsa, o'sha namunani tahrirlash O'TGAN yuborishlarning
+  /// matnini ham o'zgartirib yuborardi.
+  audience BroadcastAudience
+  mode     BroadcastMode
+
+  text String?
+
+  fromChatId      String? @map("from_chat_id")
+  sourceMessageId String? @map("source_message_id")
+
+  districtId String? @map("district_id")
+  mahallaId  String? @map("mahalla_id")
+
+  activeDays Int?     @map("active_days")
+  chatIds    String[] @map("chat_ids")
+
+  parseMode      BroadcastParseMode @default(plain) @map("parse_mode")
+  disablePreview Boolean            @default(true) @map("disable_preview")
+  silent         Boolean            @default(false)
+  pinMessage     Boolean            @default(false) @map("pin_message")
+  buttons        Json?
+
+  /// ── TAKRORLANISH ─────────────────────────────────────
+  repeat BroadcastRepeat
+
+  /// Yuborish vaqtlari — `"HH:MM"`, TOSHKENT devor-soati bo'yicha.
+  ///
+  /// ⚠️ MASSIV, BITTA QIYMAT EMAS: mijoz "har kuni bir necha
+  /// vaqtda" so'radi (ertalab va kechqurun). Bitta qiymat bo'lsa,
+  /// xodim bitta e'lon uchun ikkita qoida yaratishi kerak bo'lardi
+  /// va ularning matni bir kuni ajralib ketardi.
+  ///
+  /// ⚠️ `hourly` DA ISHLATILMAYDI: u yerda faqat DAQIQA
+  /// ma'noli (`minute`).
+  times String[]
+
+  /// Hafta kunlari — 0 = yakshanba … 6 = shanba.
+  ///
+  /// ⚠️ FAQAT `weekly` UCHUN. Bo'sh bo'lsa — har kuni, ya'ni
+  /// qoida `daily` ga aylanib qolardi; shuning uchun server bo'sh
+  /// ro'yxatni RAD ETADI.
+  weekdays Int[]
+
+  /// `hourly` uchun — har soatning qaysi daqiqasida.
+  ///
+  /// ⚠️ STANDART 0 EMAS, MAJBURIY EMAS: berilmasa 0 olinadi,
+  /// lekin aniq daqiqa berish yukni taqsimlashga yordam beradi —
+  /// hamma qoida 00:00 da birga ishga tushsa, Telegram chegarasi
+  /// bir vaqtda uriladi.
+  minute Int? @default(0)
+
+  /// ── AMAL QILISH MUDDATI ───────────────────────────
+  ///
+  /// ⚠️ `endsAt` IXTIYORIY, LEKIN KERAK: "bir hafta davomida
+  /// har kuni eslatma" degan vazifa odatiy va muddatsiz qoida
+  /// unutilib, oylab yuborilib yotardi.
+  startsAt DateTime? @map("starts_at")
+  endsAt   DateTime? @map("ends_at")
+
+  /// ⚠️ O'CHIRISH EMAS, TO'XTATISH: qoida o'chirilsa, u
+  /// yaratgan tarqatmalar tarixda "qayerdan kelgani" noma'lum
+  /// bo'lib qolardi.
+  isActive Boolean @default(true) @map("is_active")
+
+  /// ── HOLAT ───────────────────────────────────────
+  ///
+  /// ⚠️ `nextRunAt` BAZADA SAQLANADI, har so'rovda qayta
+  /// hisoblanmaydi: job uni INDEKS bo'yicha qidiradi ("vaqti
+  /// kelganlari"), aks holda har daqiqada butun jadvalni o'qib,
+  /// har qator uchun hisob yuritish kerak bo'lardi.
+  nextRunAt DateTime? @map("next_run_at")
+  lastRunAt DateTime? @map("last_run_at")
+
+  /// Nechta tarqatma yuborilgani — panelda "12 marta yuborildi".
+  runCount Int @default(0) @map("run_count")
+
+  /// Oxirgi nosozlik — qoida ishlamay qolgan bo'lsa.
+  lastError String? @map("last_error")
+
+  createdBy String @map("created_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  author   User      @relation("BroadcastScheduleAuthor", fields: [createdBy], references: [id], onDelete: Restrict)
+  district District? @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  mahalla  Mahalla?  @relation(fields: [mahallaId], references: [id], onDelete: SetNull)
+
+  /// Shu qoida yaratgan tarqatmalar.
+  runs Broadcast[]
+
+  /// ⚠️ JOB HAR DAQIQADA SO'RAYDI: indekssiz u butun jadvalni
+  /// aylanib chiqardi.
+  @@index([isActive, nextRunAt])
+  @@map("broadcast_schedules")
+}
+
+/// Takrorlanish oralig'i.
+///
+/// ⚠️ CRON IFODASI EMAS: "0 9 * * 1-5" degan satrni xodim
+/// yoza olmaydi va uni panelda tekshirib ham bo'lmasdi. Uch
+/// aniq variant esa mijoz so'ragan hamma holatni qoplaydi.
+enum BroadcastRepeat {
+  hourly
+  daily
+  weekly
+}
+
 /// ⚠️ `pending → sending → done/failed`. Oraliq holat KERAK: tarqatma
 /// minglab xabar bo'lishi mumkin va u FON'DA ketadi — HTTP so'rovi
 /// uni kutib turolmaydi (timeout). Panel holatni so'rab turadi.
@@ -1750,6 +1885,17 @@ model Broadcast {
   /// sikli har 25 manzilda SHU maydonni o'qiydi va to'xtaydi.
   cancelledAt DateTime? @map("cancelled_at")
 
+  /// QAYSI TAKRORIY QOIDA YARATGANI — ixtiyoriy.
+  ///
+  /// ⚠️ `null` — QO'LDA YUBORILGAN. Panelda takroriy
+  /// tarqatmalarni qo'lda yuborilganidan ajratish kerak: "nega
+  /// bu xabar yana ketdi" degan savolga javob aynan shu
+  /// havolada.
+  ///
+  /// ⚠️ QOIDA O'CHIRILSA HAVOLA UZILADI (`SetNull`), tarqatma
+  /// esa QOLADI: u — yuborilgan xabar dalili.
+  scheduleId String? @map("schedule_id")
+
   /// Aniq ko'rsatilgan manzillar — `audience = chats` uchun.
   ///
   /// ⚠️ QAYTA YUBORISH SHUNSIZ ISHLAMASDI: "faqat yetib
@@ -1794,6 +1940,8 @@ model Broadcast {
   author   User      @relation(fields: [createdBy], references: [id], onDelete: Restrict)
   district District? @relation(fields: [districtId], references: [id], onDelete: SetNull)
   mahalla  Mahalla?  @relation(fields: [mahallaId], references: [id], onDelete: SetNull)
+
+  schedule BroadcastSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
 
   recipients BroadcastRecipient[]
 

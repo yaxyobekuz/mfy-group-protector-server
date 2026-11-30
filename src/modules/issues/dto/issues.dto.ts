@@ -159,19 +159,25 @@ export class UpdateCategoryDto {
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
-// ── IJROCHI QOIDASI (MFY × YO'NALISH → XODIM) ──────────────────────
+// ── IJROCHI QOIDASI (TUMAN × YO'NALISH → XODIM) ────────────────────
 
 /**
  * ⚠️ IKKALA FILTR HAM IXTIYORIY, lekin qamrov BARIBIR ishlaydi
  * (`districtScopeWhere`): filtr — qulaylik, himoya emas.
  */
+/**
+ * ⚠️ `mahallaId` OLIB TASHLANDI: qoida TUMAN darajasiga ko'chdi
+ * (`assignment-rules.service.ts` izohi). Qoldirilsa, panel uni
+ * yuborishda davom etar, server esa jimgina e'tiborsiz
+ * qoldirardi — "filtr ishlamayapti" degan savol javobsiz
+ * qolardi.
+ */
 export class ListAssignmentRulesQuery {
   @IsOptional() @IsString() districtId?: string;
-  @IsOptional() @IsString() mahallaId?: string;
 }
 
 export class SaveAssignmentRuleDto {
-  @IsString() mahallaId!: string;
+  @IsString() districtId!: string;
   @IsString() categoryId!: string;
 
   /** ⚠️ XODIM (`User`), fuqaro EMAS — `schema.prisma` izohi. */
@@ -179,7 +185,7 @@ export class SaveAssignmentRuleDto {
 
   /**
    * ⚠️ IXTIYORIY: berilmasa yo'nalishning umumiy SLA'si ishlatiladi.
-   * Berilsa — undan USTUN (bir MFY da suv muammosi tezroq hal
+   * Berilsa — undan USTUN (bir tumanda suv muammosi tezroq hal
    * bo'lishi mumkin).
    */
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(2160) slaHours?: number;

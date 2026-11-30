@@ -4,6 +4,8 @@ import { BotAdminService } from "./bot-admin.service";
 import { BotAdminController, BroadcastsController } from "./broadcasts.controller";
 import { BroadcastsJob } from "./broadcasts.job";
 import { BroadcastsService } from "./broadcasts.service";
+import { SchedulesJob } from "./schedules.job";
+import { SchedulesService } from "./schedules.service";
 
 /**
  * TARQATMA MODULI.
@@ -18,7 +20,13 @@ import { BroadcastsService } from "./broadcasts.service";
  */
 @Module({
   controllers: [BroadcastsController, BotAdminController],
-  providers: [BroadcastsService, BotAdminService, BroadcastsJob],
+  providers: [
+    BroadcastsService,
+    BotAdminService,
+    BroadcastsJob,
+    SchedulesService,
+    SchedulesJob,
+  ],
   exports: [BroadcastsService],
 })
 export class BroadcastsModule {}

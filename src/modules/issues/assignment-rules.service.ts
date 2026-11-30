@@ -1,19 +1,43 @@
 /**
- * IJROCHI QOIDASI — MFY × YO'NALISH → XODIM.
+ * IJROCHI QOIDASI — TUMAN × YO'NALISH → XODIM.
  *
  * ── MUAMMO ────────────────────────────────────────────────────────────
  *
  * Murojaat kelganda u NAVBATGA tushadi va kimdir uni ochib, ijrochi
- * tanlashi kerak. Amalda bu qadam KECHIKADI: MFY ko'p, yo'nalish ko'p
+ * tanlashi kerak. Amalda bu qadam KECHIKADI: hudud ko'p, yo'nalish ko'p
  * va "bu kimning ishi" degan savolga javob har safar qo'lda
  * izlanadi. SLA esa murojaat YARATILGAN paytdan hisoblanadi — ya'ni
  * kechikkan taqsimot muddatni yeb qo'yadi.
  *
  * ── YECHIM ────────────────────────────────────────────────────────────
  *
- * Javob aslida OLDINDAN MA'LUM: "Chilonzor 12-MFY dagi suv muammosi —
+ * Javob aslida OLDINDAN MA'LUM: "Asaka tumanidagi ichimlik suvi —
  * Aliyev". Shuning uchun u jadvalga yoziladi va murojaat yaratilishi
  * bilan ijrochi O'ZI qo'yiladi.
+ *
+ * ── NIMA UCHUN TUMAN, MFY EMAS ────────────────────────────────────────
+ *
+ * ⚠️ AVVAL QOIDA MFY DARAJASIDA EDI (`mahalla_assignees`) va u OLIB
+ * TASHLANDI. Sabab o'lchovda: viloyatda 878 MFY va 22 ta eng aniq
+ * yo'nalish bor — to'liq jadval 19 000 ga yaqin katakcha bo'lardi va
+ * uni hech kim oxirigacha to'ldirmasdi. To'ldirilmagan katakcha esa
+ * avtomatik taqsimotni JIMGINA o'chirib qo'yadi: murojaat ijrochisiz
+ * navbatda qoladi va panelda hammasi joyidek ko'rinadi.
+ *
+ * ⚠️ VA JAVOB AMALDA HAM TUMAN DARAJASIDA: ichimlik suvi bilan
+ * tumandagi filial shug'ullanadi, har mahallada alohida odam yo'q.
+ * MFY darajasidagi jadval o'sha bitta odamni 54 marta yozib
+ * qo'yishni talab qilardi — va yangi xodim kelganda 54 katakchani
+ * qo'lda almashtirish kerak bo'lardi.
+ *
+ * ⚠️ KALIT — TUMAN VA YO'NALISH BIRGALIKDA: faqat tuman bo'yicha
+ * qoida bo'lsa, bitta odamga tumanning HAMMA muammosi tushardi; faqat
+ * yo'nalish bo'yicha bo'lsa, viloyatdagi barcha suv muammosi bitta
+ * xodimga ketardi.
+ *
+ * ⚠️ MUROJAAT BARIBIR MFY NI SAQLAYDI (`Issue.mahallaId`): qoida tuman
+ * darajasida, hisobot esa MFY darajasida qoladi. "Qaysi mahallada ko'p"
+ * va "kim hal qiladi" — ikki boshqa savol.
  *
  * ── NIMA UCHUN HOLAT `new` BO'LIB QOLADI ──────────────────────────────
  *
@@ -65,35 +89,28 @@ export interface ResolvedAssignment {
 export class AssignmentRulesService {
   private readonly logger = new Logger(AssignmentRulesService.name);
 
-  constructor(
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * MFY va yo'nalish bo'yicha ijrochini topadi.
+   * TUMAN va yo'nalish bo'yicha ijrochini topadi.
    *
    * ⚠️ `null` — QOIDA YO'Q va bu BUTUNLAY NORMAL holat: murojaat
    * avvalgidek navbatda qoladi. Avtomatik taqsimot — QULAYLIK, oqimning
    * sharti emas.
-   *
-   * ⚠️ MFY BO'LMASA QIDIRILMAYDI: botdan kelgan murojaatda hudud bo'sh
-   * bo'lishi mumkin va o'shanda "qaysi MFY ning ijrochisi" degan savol
-   * javobsiz. Taxmin qilib biriktirish murojaatni BEGONA xodimga
-   * yuborardi.
    *
    * ⚠️ XODIM FAOLLIGI TEKSHIRILADI: arxivlangan xodim panelga kira
    * olmaydi va unga biriktirilgan murojaat hech kim ko'rmaydigan joyda
    * qolib ketardi (`issues.service.ts#assign` dagi ayni tekshiruv).
    */
   async resolve(
-    mahallaId: string | null | undefined,
+    districtId: string | null | undefined,
     categoryId: string,
   ): Promise<ResolvedAssignment | null> {
-    if (!mahallaId) return null;
+    if (!districtId) return null;
 
     try {
-      const rule = await this.prisma.mahallaAssignee.findUnique({
-        where: { mahallaId_categoryId: { mahallaId, categoryId } },
+      const rule = await this.prisma.districtAssignee.findUnique({
+        where: { districtId_categoryId: { districtId, categoryId } },
         select: {
           slaHours: true,
           isActive: true,
@@ -112,7 +129,7 @@ export class AssignmentRulesService {
        * odam uni qo'lda biriktiradi — bu eski, ishlaydigan yo'l.
        */
       this.logger.warn(
-        `Ijrochi qoidasi o'qilmadi (${mahallaId}/${categoryId}): ${(error as Error).message}`,
+        `Ijrochi qoidasi o'qilmadi (${districtId}/${categoryId}): ${(error as Error).message}`,
       );
       return null;
     }
@@ -121,8 +138,19 @@ export class AssignmentRulesService {
   /**
    * MUROJAAT YARATISHDA QO'YILADIGAN MAYDONLAR.
    *
+   * ⚠️ MFY QABUL QILINADI, TUMAN ESA SHU YERDA TOPILADI: murojaatda
+   * `Issue.mahallaId` bor, `districtId` esa YO'Q (hudud bir joyda
+   * saqlanadi — doktrina). Chaqiruvchilarga tumanni o'zlari topish
+   * yuklatilsa, uchta joyda (signal, panel, mobil) ayni so'rov
+   * takrorlanardi va bittasi albatta unutilardi.
+   *
+   * ⚠️ MFY BO'LMASA QIDIRILMAYDI: botdan kelgan murojaatda hudud bo'sh
+   * bo'lishi mumkin va o'shanda "qaysi tumanning ijrochisi" degan savol
+   * javobsiz. Taxmin qilib biriktirish murojaatni BEGONA xodimga
+   * yuborardi.
+   *
    * ⚠️ MUDDAT SHU YERDA HISOBLANADI: qoidada o'z SLA'si bo'lsa, u
-   * yo'nalishnikidan USTUN. Sabab amaliy — bir MFY da suv muammosi
+   * yo'nalishnikidan USTUN. Sabab amaliy — bir tumanda suv muammosi
    * 24 soatda, boshqasida 72 soatda hal bo'lishi mumkin.
    */
   async fieldsFor(
@@ -130,7 +158,26 @@ export class AssignmentRulesService {
     categoryId: string,
     categorySlaHours: number,
   ): Promise<{ assigneeId: string; dueAt: Date } | null> {
-    const rule = await this.resolve(mahallaId, categoryId);
+    if (!mahallaId) return null;
+
+    let districtId: string | null = null;
+
+    try {
+      const mahalla = await this.prisma.mahalla.findUnique({
+        where: { id: mahallaId },
+        select: { districtId: true },
+      });
+      districtId = mahalla?.districtId ?? null;
+    } catch (error) {
+      // ⚠️ XATO YUTILADI (`resolve` dagi ayni sabab): murojaat
+      // ijrochisiz yaratiladi, lekin YO'QOLMAYDI.
+      this.logger.warn(
+        `MFY tumani o'qilmadi (${mahallaId}): ${(error as Error).message}`,
+      );
+      return null;
+    }
+
+    const rule = await this.resolve(districtId, categoryId);
     if (!rule) return null;
 
     const hours = rule.slaHours ?? categorySlaHours;
@@ -146,12 +193,17 @@ export class AssignmentRulesService {
   // ═══════════════════════════════════════════════════════════════
 
   /**
-   * MFY LAR VA ULARGA QO'YILGAN QOIDALAR.
+   * TUMANLAR VA ULARGA QO'YILGAN QOIDALAR.
    *
-   * ⚠️ RO'YXAT MFY DAN BOSHLANADI, QOIDADAN EMAS: panel "shu MFY da
+   * ⚠️ RO'YXAT TUMANDAN BOSHLANADI, QOIDADAN EMAS: panel "shu tumanda
    * qaysi yo'nalish KIMSIZ qolgan" degan savolga javob berishi kerak.
    * Faqat mavjud qoidalar ko'rsatilsa, BO'SH joylar ko'rinmay qolardi
    * — aynan ular esa muammo.
+   *
+   * ⚠️ TUMAN TANLASH SHART EMAS (MFY darajasidan farqi): 16 tuman ×
+   * 22 yo'nalish bir so'rovga sig'adi va "avval tumanni tanlang"
+   * degan qadam shunchaki keraksiz bosish bo'lardi. MFY darajasida u
+   * majburiy edi — yuzlab yozuv × yo'nalish sahifani sekinlashtirardi.
    *
    * ⚠️ QAMROV MAJBURIY: tuman xodimi boshqa tumanning taqsimotini
    * ko'rmasligi kerak (`districtScopeWhere`).
@@ -159,7 +211,7 @@ export class AssignmentRulesService {
   async list(scope: ScopeContext, query: ListAssignmentRulesQuery) {
     const where: Record<string, unknown> = {
       isArchived: false,
-      ...districtScopeWhere(scope),
+      ...this.districtWhere(scope),
     };
 
     if (query.districtId) {
@@ -171,18 +223,15 @@ export class AssignmentRulesService {
       if (!canTouchDistrict(scope, query.districtId)) {
         throw new ForbiddenException("Bu tuman sizning qamrovingizda emas");
       }
-      where.districtId = query.districtId;
+      where.id = query.districtId;
     }
 
-    if (query.mahallaId) where.id = query.mahallaId;
-
-    const mahallas = await this.prisma.mahalla.findMany({
+    const districts = await this.prisma.district.findMany({
       where,
-      orderBy: [{ districtId: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: {
         id: true,
         name: true,
-        district: { select: { id: true, name: true } },
         assignees: {
           where: { isActive: true },
           select: {
@@ -204,11 +253,10 @@ export class AssignmentRulesService {
       },
     });
 
-    return mahallas.map((mahalla) => ({
-      id: mahalla.id,
-      name: mahalla.name,
-      district: mahalla.district,
-      rules: mahalla.assignees.map((rule) => ({
+    return districts.map((district) => ({
+      id: district.id,
+      name: district.name,
+      rules: district.assignees.map((rule) => ({
         id: rule.id,
         categoryId: rule.categoryId,
         category: rule.category,
@@ -226,9 +274,21 @@ export class AssignmentRulesService {
   }
 
   /**
+   * ⚠️ `districtScopeWhere` TO'G'RIDAN-TO'G'RI ISHLAMAYDI: u
+   * `districtId` ustuni bo'yicha filtrlaydi, bu yerda esa
+   * `District` NING O'ZI so'raladi va kalit `id`. Yagona manba
+   * o'zgartirilmaydi — shart shu yerda qayta yoziladi.
+   */
+  private districtWhere(scope: ScopeContext): Record<string, unknown> {
+    const base = districtScopeWhere(scope);
+    if (!("districtId" in base)) return {};
+    return { id: base.districtId };
+  }
+
+  /**
    * QOIDANI QO'YADI YOKI O'ZGARTIRADI.
    *
-   * ⚠️ `upsert`: bitta (MFY, yo'nalish) juftligiga BITTA ijrochi
+   * ⚠️ `upsert`: bitta (tuman, yo'nalish) juftligiga BITTA ijrochi
    * (`@@unique`). Ikkitasi bo'lsa "qaysi biri" degan savol har
    * murojaatda TASODIFIY hal bo'lardi.
    *
@@ -237,22 +297,49 @@ export class AssignmentRulesService {
    * o'chirardi.
    */
   async save(dto: SaveAssignmentRuleDto, scope: ScopeContext) {
-    const mahalla = await this.prisma.mahalla.findUnique({
-      where: { id: dto.mahallaId },
-      select: { id: true, districtId: true, name: true },
+    const district = await this.prisma.district.findUnique({
+      where: { id: dto.districtId },
+      select: { id: true, name: true, isArchived: true },
     });
-    if (!mahalla) throw new NotFoundException("MFY topilmadi");
+    if (!district) throw new NotFoundException("Tuman topilmadi");
 
-    if (!canTouchDistrict(scope, mahalla.districtId)) {
-      throw new ForbiddenException("Bu MFY sizning qamrovingizda emas");
+    /**
+     * ⚠️ ARXIVLANGAN TUMANGA QOIDA QO'YILMAYDI: u ishlatilmaydi va
+     * qoida jadvalda abadiy turib, hech qachon ishlamasdi.
+     */
+    if (district.isArchived) {
+      throw new BadRequestException("Bu tuman arxivlangan");
+    }
+
+    if (!canTouchDistrict(scope, district.id)) {
+      throw new ForbiddenException("Bu tuman sizning qamrovingizda emas");
     }
 
     const category = await this.prisma.issueCategory.findUnique({
       where: { id: dto.categoryId },
-      select: { id: true, isActive: true, name: true },
+      select: {
+        id: true,
+        isActive: true,
+        name: true,
+        _count: { select: { children: true } },
+      },
     });
     if (!category) throw new NotFoundException("Yo'nalish topilmadi");
     if (!category.isActive) throw new BadRequestException("Yo'nalish faol emas");
+
+    /**
+     * ⚠️ ICHIDA BOLALARI BOR YO'NALISHGA QOIDA QO'YILMAYDI
+     * (doktrina: "ichida bolalari bor yo'nalish tanlanmaydi").
+     * Murojaat HAR DOIM eng aniq yo'nalishga yoziladi, ya'ni
+     * "Kommunal xizmatlar" ga qo'yilgan qoida HECH QACHON
+     * ishlamasdi — panelda esa "ijrochi belgilangan" bo'lib
+     * ko'rinardi va bu eng yomon holat.
+     */
+    if (category._count.children > 0) {
+      throw new BadRequestException(
+        "Bu yo'nalish ichida kichiklari bor — qoida eng aniq yo'nalishga qo'yiladi",
+      );
+    }
 
     const user = await this.prisma.user.findUnique({
       where: { id: dto.userId },
@@ -286,7 +373,7 @@ export class AssignmentRulesService {
     const userSeesDistrict =
       user.role === "owner" ||
       user.scopeKind === ScopeKind.province ||
-      user.districtId === mahalla.districtId;
+      user.districtId === district.id;
 
     if (!userSeesDistrict) {
       throw new BadRequestException(
@@ -294,15 +381,15 @@ export class AssignmentRulesService {
       );
     }
 
-    const rule = await this.prisma.mahallaAssignee.upsert({
+    const rule = await this.prisma.districtAssignee.upsert({
       where: {
-        mahallaId_categoryId: {
-          mahallaId: dto.mahallaId,
+        districtId_categoryId: {
+          districtId: dto.districtId,
           categoryId: dto.categoryId,
         },
       },
       create: {
-        mahallaId: dto.mahallaId,
+        districtId: dto.districtId,
         categoryId: dto.categoryId,
         userId: dto.userId,
         slaHours: dto.slaHours ?? null,
@@ -327,21 +414,21 @@ export class AssignmentRulesService {
    * javob jurnalga yozilmaydi (audit olib tashlandi).
    */
   async remove(id: string, scope: ScopeContext) {
-    const rule = await this.prisma.mahallaAssignee.findUnique({
+    const rule = await this.prisma.districtAssignee.findUnique({
       where: { id },
       select: {
         id: true,
-        mahalla: { select: { districtId: true, name: true } },
+        districtId: true,
         category: { select: { name: true } },
       },
     });
     if (!rule) throw new NotFoundException("Qoida topilmadi");
 
-    if (!canTouchDistrict(scope, rule.mahalla.districtId)) {
-      throw new ForbiddenException("Bu MFY sizning qamrovingizda emas");
+    if (!canTouchDistrict(scope, rule.districtId)) {
+      throw new ForbiddenException("Bu tuman sizning qamrovingizda emas");
     }
 
-    await this.prisma.mahallaAssignee.delete({ where: { id } });
+    await this.prisma.districtAssignee.delete({ where: { id } });
 
     return { ok: true };
   }
