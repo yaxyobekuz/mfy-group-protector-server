@@ -79,11 +79,11 @@ const SUBCATEGORIES: {
   {
     parent: "Kommunal xizmatlar",
     items: [
-      { name: "Elektr energiyasi", description: "Uzilish, kuchlanish, hisoblagich", icon: "water", slaHours: 24, sortOrder: 11 },
-      { name: "Tabiiy gaz", description: "Gaz yo'q, bosim past, gaz hidi", icon: "water", slaHours: 12, sortOrder: 12 },
+      { name: "Elektr energiyasi", description: "Uzilish, kuchlanish, hisoblagich", icon: "power", slaHours: 24, sortOrder: 11 },
+      { name: "Tabiiy gaz", description: "Gaz yo'q, bosim past, gaz hidi", icon: "gas", slaHours: 12, sortOrder: 12 },
       { name: "Ichimlik suvi", description: "Suv yo'q, bosim past, sifati", icon: "water", slaHours: 24, sortOrder: 13 },
-      { name: "Kanalizatsiya", description: "Toshib ketish, tiqilish, hid", icon: "water", slaHours: 24, sortOrder: 14 },
-      { name: "Issiqlik ta'minoti", description: "Isitish yo'q, radiator sovuq", icon: "water", slaHours: 24, sortOrder: 15 },
+      { name: "Kanalizatsiya", description: "Toshib ketish, tiqilish, hid", icon: "sewer", slaHours: 24, sortOrder: 14 },
+      { name: "Issiqlik ta'minoti", description: "Isitish yo'q, radiator sovuq", icon: "heat", slaHours: 24, sortOrder: 15 },
       { name: "Chiqindilar", description: "Chiqindi olinmagan, konteyner yo'q", icon: "trash", slaHours: 48, sortOrder: 16 },
     ],
   },
@@ -92,19 +92,19 @@ const SUBCATEGORIES: {
     // moddiy yordam emas, ta'lim va sog'liqni ham o'z ichiga oladi.
     parent: "Ijtimoiy yordam",
     items: [
-      { name: "Ta'lim", description: "Maktab, bog'cha, o'qituvchi masalalari", icon: "social", slaHours: 120, sortOrder: 41 },
-      { name: "Sog'liqni saqlash", description: "Poliklinika, dori, shifokor", icon: "social", slaHours: 72, sortOrder: 42 },
+      { name: "Ta'lim", description: "Maktab, bog'cha, o'qituvchi masalalari", icon: "school", slaHours: 120, sortOrder: 41 },
+      { name: "Sog'liqni saqlash", description: "Poliklinika, dori, shifokor", icon: "health", slaHours: 72, sortOrder: 42 },
       { name: "Ijtimoiy himoya", description: "Nafaqa, moddiy yordam, ro'yxat", icon: "social", slaHours: 120, sortOrder: 43 },
-      { name: "Bandlik", description: "Ish o'rni, kasb o'rgatish", icon: "social", slaHours: 168, sortOrder: 44 },
+      { name: "Bandlik", description: "Ish o'rni, kasb o'rgatish", icon: "work", slaHours: 168, sortOrder: 44 },
     ],
   },
   {
     parent: "Yo'l va infratuzilma",
     items: [
       { name: "Avtomobil yo'llari", description: "O'ra, asfalt, yo'l qoplamasi", icon: "road", slaHours: 168, sortOrder: 21 },
-      { name: "Ko'cha yoritish tizimi", description: "Chiroq yonmaydi, ustun buzuq", icon: "road", slaHours: 72, sortOrder: 22 },
-      { name: "Obodonlashtirish", description: "Hovli, skver, o'rindiq, maydoncha", icon: "road", slaHours: 168, sortOrder: 23 },
-      { name: "Jamoat transporti", description: "Marshrut, bekat, qatnov", icon: "road", slaHours: 120, sortOrder: 24 },
+      { name: "Ko'cha yoritish tizimi", description: "Chiroq yonmaydi, ustun buzuq", icon: "lamp", slaHours: 72, sortOrder: 22 },
+      { name: "Obodonlashtirish", description: "Hovli, skver, o'rindiq, maydoncha", icon: "tree", slaHours: 168, sortOrder: 23 },
+      { name: "Jamoat transporti", description: "Marshrut, bekat, qatnov", icon: "transport", slaHours: 120, sortOrder: 24 },
     ],
   },
 ];
