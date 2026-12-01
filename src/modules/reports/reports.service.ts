@@ -148,13 +148,23 @@ export class ReportsService {
         createdAt: { gte: from },
         ...(allowed ? { mahallaId: { in: allowed.map((row) => row.id) } } : {}),
       },
-      select: { createdAt: true, status: true },
+      /*
+       * ⚠️ `dueAt` HAM OLINADI: boshqaruv panelidagi dinamika
+       * grafigida uchinchi chiziq — KECHIKKANLAR. Usiz "kelgan
+       * va hal qilingan" degan ikki chiziq bir-biriga yaqin
+       * ketaversa ham, ularning ostida kechikish o'sib
+       * borayotganini hech narsa ko'rsatmasdi.
+       */
+      select: { createdAt: true, status: true, dueAt: true },
     });
 
     // ⚠️ GURUHLASH KODDA, SQL'DA EMAS: kun soni 90 dan oshmaydi
     // (DTO chegarasi) va bu hajmda xotirada guruhlash raw
     // so'rovdan ko'ra oddiy va xavfsiz.
-    const buckets = new Map<string, { date: string; total: number; resolved: number }>();
+    const buckets = new Map<
+      string,
+      { date: string; total: number; resolved: number; overdue: number }
+    >();
 
     /**
      * TOSHKENT KUNI KALITI — IKKALA TOMON UCHUN BITTA FUNKSIYA.
@@ -178,7 +188,7 @@ export class ReportsService {
       // ⚠️ `tashkentDayStart` INSTANT qaytaradi — uni ham AYNI
       // funksiya bilan kalitga aylantiramiz.
       const key = tashkentDayKey(tashkentDayStart(-(days - 1 - offset)));
-      buckets.set(key, { date: key, total: 0, resolved: 0 });
+      buckets.set(key, { date: key, total: 0, resolved: 0, overdue: 0 });
     }
 
     for (const issue of issues) {
@@ -188,6 +198,26 @@ export class ReportsService {
 
       bucket.total += 1;
       if (issue.status === IssueStatus.resolved) bucket.resolved += 1;
+
+      /**
+       * ⚠️ KECHIKKAN — MUROJAAT KELGAN KUNGA YOZILADI,
+       * muddati o'tgan kunga EMAS: grafikning o'qi "qachon
+       * kelgan" degan savolga qurilgan va ikki xil sana bitta
+       * chiziqda aralashsa, uchinchi chiziq qolgan ikkitasidan
+       * SURILIB ketardi.
+       *
+       * ⚠️ YOPILGANLARI SANALMAYDI: hal qilingan yoki rad
+       * etilgan murojaat kech bajarilgan bo'lsa ham endi
+       * KUTMAYDI. Sanalsa, chiziq oyma-oy faqat o'sib borardi va
+       * "hozir qancha kechikyapti" degan savolga javob
+       * bermasdi (`IssueStats.overdue` bilan ayni qoida).
+       */
+      const open =
+        issue.status === IssueStatus.new || issue.status === IssueStatus.in_progress;
+
+      if (open && issue.dueAt && issue.dueAt.getTime() < Date.now()) {
+        bucket.overdue += 1;
+      }
     }
 
     return [...buckets.values()];
