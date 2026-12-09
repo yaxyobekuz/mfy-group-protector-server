@@ -39,73 +39,131 @@ const ARGON_OPTIONS: argon2.Options = {
  * topilmasdi.
  */
 const CATEGORIES = [
-  { name: "Kommunal xizmatlar", color: "#2563eb", description: "Suv, gaz, elektr, isitish", sortOrder: 10, icon: "water", slaHours: 48 },
-  { name: "Yo'l va infratuzilma", color: "#ea580c", description: "Yo'l, chiroq, quduq, transport", sortOrder: 20, icon: "road", slaHours: 72 },
-  { name: "Tozalik va ekologiya", color: "#16a34a", description: "Axlat, hovli, ko'kalamzorlashtirish", sortOrder: 30, icon: "trash", slaHours: 24 },
-  { name: "Ijtimoiy yordam", color: "#9333ea", description: "Nafaqa, moddiy yordam, ro'yxat", sortOrder: 40, icon: "social", slaHours: 120 },
-  { name: "Xavfsizlik", color: "#dc2626", description: "Xavfli holat, tartib buzilishi", sortOrder: 50, icon: "shield", slaHours: 12 },
-  { name: "Xodim faoliyati", color: "#c2410c", description: "MFY xodimlari ishi haqida", sortOrder: 60, icon: "staff", slaHours: 72 },
-  { name: "Hujjat va ma'lumotnoma", color: "#0891b2", description: "Rasmiy hujjat olish masalalari", sortOrder: 70, icon: "document", slaHours: 72 },
-  { name: "Boshqa", color: "#64748b", description: "Yuqoridagilarga kirmaydigan murojaatlar", sortOrder: 100, icon: "more", slaHours: 72 },
-];
-
-/**
- * KICHIK YO'NALISHLAR — ASOSIY YO'NALISH ICHIDA.
- *
- * ── NIMA UCHUN BO'LINDI ──────────────────────────────────
- *
- * ⚠️ "KOMMUNAL XIZMATLAR" DEGAN UYUM HECH NARSA AYTMAYDI. Hisobotda
- * 400 ta murojaat bitta qatorda turganda "qaysi xizmat buzuq" degan
- * savol javobsiz qolardi — va aynan shu savol ma'muriyatga kerak.
- * Ichimlik suvi bilan issiqlik ta'minoti ikki boshqa tashkilot va
- * ikki boshqa muddat.
- *
- * ⚠️ IKKINCHI RO'YXAT OCHILMADI, SHU RO'YXAT CHUQURLASHTIRILDI:
- * "Yo'nalishlar ilovaga alohida ochilmaydi" doktrinasi kuchda — bot,
- * ilova va AI AYNI jadvalni o'qiydi.
- *
- * ⚠️ ASOSIY YO'NALISH O'CHIRILMAYDI va qayta nomlanmaydi: unga
- * bog'langan ESKI murojaatlar bor va ular o'z yo'nalishini saqlashi
- * kerak (`Issue.categoryId` — muhrlangan qiymat). Yangi murojaatlar
- * esa endi kichik yo'nalishga tushadi.
- *
- * ⚠️ SLA KICHIK YO'NALISHDA ANIQROQ: gaz hidi bilan chiqindi
- * bitta muddatga sig'maydi.
- */
-const SUBCATEGORIES: {
-  parent: string;
-  items: { name: string; description: string; icon: string; slaHours: number; sortOrder: number }[];
-}[] = [
   {
-    parent: "Kommunal xizmatlar",
-    items: [
-      { name: "Elektr energiyasi", description: "Uzilish, kuchlanish, hisoblagich", icon: "power", slaHours: 24, sortOrder: 11 },
-      { name: "Tabiiy gaz", description: "Gaz yo'q, bosim past, gaz hidi", icon: "gas", slaHours: 12, sortOrder: 12 },
-      { name: "Ichimlik suvi", description: "Suv yo'q, bosim past, sifati", icon: "water", slaHours: 24, sortOrder: 13 },
-      { name: "Kanalizatsiya", description: "Toshib ketish, tiqilish, hid", icon: "sewer", slaHours: 24, sortOrder: 14 },
-      { name: "Issiqlik ta'minoti", description: "Isitish yo'q, radiator sovuq", icon: "heat", slaHours: 24, sortOrder: 15 },
-      { name: "Chiqindilar", description: "Chiqindi olinmagan, konteyner yo'q", icon: "trash", slaHours: 48, sortOrder: 16 },
-    ],
+    name: "Ichki ishlar (Xavfsizlik)",
+    orgName: "Shahar va tuman ichki ishlar boʻlimi",
+    color: "#ef4444",
+    description: "Huquqbuzarlik, jamoat tartibi va xavfsizlik masalalari",
+    sortOrder: 10,
+    icon: "shield",
+    slaHours: 12,
   },
   {
-    // ⚠️ MIJOZ NOMI — "Ijtimoiy sohalar": bu bo'lim endi faqat
-    // moddiy yordam emas, ta'lim va sog'liqni ham o'z ichiga oladi.
-    parent: "Ijtimoiy yordam",
-    items: [
-      { name: "Ta'lim", description: "Maktab, bog'cha, o'qituvchi masalalari", icon: "school", slaHours: 120, sortOrder: 41 },
-      { name: "Sog'liqni saqlash", description: "Poliklinika, dori, shifokor", icon: "health", slaHours: 72, sortOrder: 42 },
-      { name: "Ijtimoiy himoya", description: "Nafaqa, moddiy yordam, ro'yxat", icon: "social", slaHours: 120, sortOrder: 43 },
-      { name: "Bandlik", description: "Ish o'rni, kasb o'rgatish", icon: "work", slaHours: 168, sortOrder: 44 },
-    ],
+    name: "Elektr energiyasi",
+    orgName: "Shahar va tuman elektr tarmoqlari korxonasi",
+    color: "#eab308",
+    description: "Elektr taʼminotidagi uzilishlar, transformator va tarmoq muammolari",
+    sortOrder: 20,
+    icon: "power",
+    slaHours: 24,
   },
   {
-    parent: "Yo'l va infratuzilma",
-    items: [
-      { name: "Avtomobil yo'llari", description: "O'ra, asfalt, yo'l qoplamasi", icon: "road", slaHours: 168, sortOrder: 21 },
-      { name: "Ko'cha yoritish tizimi", description: "Chiroq yonmaydi, ustun buzuq", icon: "lamp", slaHours: 72, sortOrder: 22 },
-      { name: "Obodonlashtirish", description: "Hovli, skver, o'rindiq, maydoncha", icon: "tree", slaHours: 168, sortOrder: 23 },
-      { name: "Jamoat transporti", description: "Marshrut, bekat, qatnov", icon: "transport", slaHours: 120, sortOrder: 24 },
-    ],
+    name: "Tabiiy gaz",
+    orgName: "Shahar va tuman gaz taʼminoti boʻlimi",
+    color: "#f97316",
+    description: "Tabiiy va suyultirilgan gaz taʼminoti, bosim va quvur muammolari",
+    sortOrder: 30,
+    icon: "gas",
+    slaHours: 12,
+  },
+  {
+    name: "Ichimlik suvi va kanalizatsiya",
+    orgName: "Shahar va tuman suv va oqova taʼminoti korxonasi",
+    color: "#0ea5e9",
+    description: "Ichimlik suvi taʼminoti, quvur nosozligi va oqova suv tizimi",
+    sortOrder: 40,
+    icon: "water",
+    slaHours: 24,
+  },
+  {
+    name: 'Ekologiya va chiqindilar ("Toza hudud")',
+    orgName: "Shahar va tuman ekologiya va iqlim oʻzgarishi boʻlimi (“Toza hudud”)",
+    color: "#22c55e",
+    description: "Maishiy chiqindilar, sanitariya, daraxt kesish va ekologiya masalalari",
+    sortOrder: 50,
+    icon: "trash",
+    slaHours: 24,
+  },
+  {
+    name: 'Ijtimoiy himoya ("Inson")',
+    orgName: "Shahar va tuman “Inson” ijtimoiy himoya markazi",
+    color: "#ec4899",
+    description: "Ijtimoiy yordam, nafaqa, nogironlik, bandlik va ehtiyojmand oilalar",
+    sortOrder: 60,
+    icon: "social",
+    slaHours: 120,
+  },
+  {
+    name: "Mahalla uyushmasi",
+    orgName: "Shahar va tuman mahalla uyushmasi",
+    color: "#6366f1",
+    description: "Mahalla faoliyati, mahalliy nizolar, xodimlar va jamoat ishlari",
+    sortOrder: 70,
+    icon: "users",
+    slaHours: 72,
+  },
+  {
+    name: "Favqulodda vaziyatlar (FVB)",
+    orgName: "Shahar va tuman favqulodda vaziyatlar boʻlimi",
+    color: "#dc2626",
+    description: "Yongʻin, suv toshqini, avariya va favqulodda xavf-xatar holatlari",
+    sortOrder: 80,
+    icon: "flame",
+    slaHours: 6,
+  },
+  {
+    name: "Xalq qabulxonasi",
+    orgName: "Shahar va tuman xalq qabulxonasi",
+    color: "#8b5cf6",
+    description: "Umumiy murojaatlar, hujjatlar, jamoat transporti va idoralararo masalalar",
+    sortOrder: 90,
+    icon: "landmark",
+    slaHours: 72,
+  },
+  {
+    name: "Qurilish va uy-joy kommunal xoʻjaligi",
+    orgName: "Shahar va tuman qurilish va uy-joy kommunal xoʻjaligi boʻlimi",
+    color: "#f59e0b",
+    description: "Koʻp qavatli uylar, issiqlik, taʼmirlash, qurilish va ichki yoʻllar",
+    sortOrder: 100,
+    icon: "building",
+    slaHours: 72,
+  },
+  {
+    name: "Maktabgacha va maktab taʼlimi",
+    orgName: "Shahar va tuman maktabgacha va maktab taʼlimi boʻlimi",
+    color: "#3b82f6",
+    description: "Bogʻcha va maktab sharoitlari, taʼlim sifati va muassasalar",
+    sortOrder: 110,
+    icon: "school",
+    slaHours: 120,
+  },
+  {
+    name: "Obodonlashtirish va koʻcha yoritish",
+    orgName: "Shahar va tuman obodonlashtirish boshqarmasi",
+    color: "#10b981",
+    description: "Koʻcha chiroqlari, koʻkalamzorlashtirish va hudud obodonchiligi",
+    sortOrder: 120,
+    icon: "tree",
+    slaHours: 72,
+  },
+  {
+    name: "Sogʻliqni saqlash (Tibbiyot)",
+    orgName: "Shahar va tuman tibbiyot birlashmasi",
+    color: "#14b8a6",
+    description: "Poliklinika, shifoxona, tez tibbiy yordam va dori-darmon masalalari",
+    sortOrder: 130,
+    icon: "health",
+    slaHours: 72,
+  },
+  {
+    name: "Matbuot xizmati (Matbuot kotibi)",
+    orgName: "Shahar va tuman hokimining matbuot kotibi",
+    color: "#64748b",
+    description: "Jamoatchilik axboroti, OAV va ijtimoiy tarmoqlardagi murojaatlar",
+    sortOrder: 140,
+    icon: "megaphone",
+    slaHours: 48,
   },
 ];
 
@@ -215,55 +273,23 @@ async function main(): Promise<void> {
   for (const category of CATEGORIES) {
     await prisma.issueCategory.upsert({
       where: { name: category.name },
-      // ⚠️ `update` BO'SH: mavjud kategoriyaning nomi/rangi panelda
-      // o'zgartirilgan bo'lishi mumkin va seed uni qaytarib
-      // yozmasligi kerak.
-      update: {},
-      create: category,
+      update: {
+        parentId: null,
+        orgName: category.orgName,
+        icon: category.icon,
+        color: category.color,
+        slaHours: category.slaHours,
+        sortOrder: category.sortOrder,
+        isActive: true,
+      },
+      create: {
+        ...category,
+        parentId: null,
+        isActive: true,
+      },
     });
   }
   console.log(`✓ ${CATEGORIES.length} asosiy yo'nalish`);
-
-  // ── KICHIK YO'NALISHLAR ────────────────────────────────
-  //
-  // ⚠️ OTA TOPILMASA O'TKAZIB YUBORILADI, XATO OTILMAYDI: ma'muriyat
-  // asosiy yo'nalishni panelda qayta nomlagan bo'lishi mumkin va seed
-  // butun deploy'ni to'xtatmasligi kerak.
-  let subCount = 0;
-
-  for (const group of SUBCATEGORIES) {
-    const parent = await prisma.issueCategory.findUnique({
-      where: { name: group.parent },
-      select: { id: true, color: true },
-    });
-
-    if (!parent) {
-      console.log(`⚠ "${group.parent}" topilmadi — kichik yo'nalishlar o'tkazildi`);
-      continue;
-    }
-
-    for (const item of group.items) {
-      await prisma.issueCategory.upsert({
-        where: { name: item.name },
-        // ⚠️ `update` FAQAT `parentId` NI TO'G'RILAYDI: nom, rang va
-        // muddat panelda o'zgartirilgan bo'lishi mumkin va seed ularni
-        // qaytarib yozmasligi kerak. Lekin daraxtdagi o'rni — tizim
-        // qarori, qo'lda emas.
-        update: { parentId: parent.id },
-        create: {
-          ...item,
-          // ⚠️ RANG OTADAN OLINADI: xaritada va diagrammada bitta
-          // asosiy yo'nalishning kichiklari bir rang oilasida
-          // ko'rinishi kerak.
-          color: parent.color,
-          parentId: parent.id,
-        },
-      });
-      subCount += 1;
-    }
-  }
-
-  console.log(`✓ ${subCount} kichik yo'nalish`);
 
   // ── TASHQI TAHDID RO'YXATLARI ──────────────────────────
   //
