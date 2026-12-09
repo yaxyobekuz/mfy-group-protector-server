@@ -23,7 +23,9 @@ import { stripLoneSurrogates, truncate } from "../../../common/text.util";
 import { SignalKind, SignalSeverity } from "@prisma/client";
 import {
   AI_MAX_RETRIES,
+  AI_TEMPERATURE,
   AI_TIMEOUT_MS,
+  MIN_CONFIDENCE,
   MAX_MESSAGES_PER_CALL,
   MAX_OUTPUT_TOKENS,
   MAX_SIGNALS,
@@ -87,6 +89,8 @@ export interface AnalyzedSignal {
   kind: SignalKind;
   severity: SignalSeverity;
   summary: string;
+  confidence?: number;
+  reason?: string;
   /**
    * AI TAXMIN QILGAN YO'NALISH — `null` bo'lishi MUMKIN.
    *
@@ -135,6 +139,9 @@ interface RawSignal {
   kind?: unknown;
   severity?: unknown;
   categoryId?: unknown;
+  summary?: unknown;
+  confidence?: unknown;
+  reason?: unknown;
 }
 
 /**
@@ -481,7 +488,9 @@ export class SignalAiService {
     const messageId = String(raw.messageId ?? "")
       .trim()
       .replace(/^#/, "");
-    const source = byMessageId.get(messageId);
+    const source =
+      byMessageId.get(messageId) ??
+      (/^m(\d+)$/i.test(messageId) ? byMessageId.get(messageId.slice(1)) : undefined);
     if (!source) return null;
 
     const text = source.text.trim();
@@ -537,17 +546,22 @@ export class SignalAiService {
     const rawCategoryId = String(raw.categoryId ?? "").trim();
     const categoryId = validCategories.has(rawCategoryId) ? rawCategoryId : null;
 
+    const confidence = typeof raw.confidence === "number" ? raw.confidence : Number(raw.confidence ?? 0);
+    if (!Number.isFinite(confidence) || confidence < MIN_CONFIDENCE) return null;
+
+    const rawSummary = typeof raw.summary === "string" ? raw.summary.replace(/@[a-zA-Z0-9_]+/g, "").trim() : "";
+    const cleanSummary = truncate(rawSummary || text, MAX_SUMMARY);
+    if (!cleanSummary) return null;
+
     return {
       chatId: source.chatId,
       messageId,
       kind: kind as SignalKind,
       severity: resolvedSeverity,
       categoryId,
-      // Xabarning o'zi. Juda uzun bo'lsa kesiladi — to'lig'i havolada.
-      // ⚠️ `truncate` — bazaga YOLG'IZ SURROGAT yozilmasligi uchun.
-      // Buzuq `summary` keyin "allaqachon qayd etilgan" ro'yxatiga
-      // tushib, shlyuzni YANA yiqitardi (`common/text.util.ts`).
-      summary: truncate(text, MAX_SUMMARY),
+      summary: cleanSummary,
+      confidence,
+      reason: typeof raw.reason === "string" ? raw.reason.trim() : undefined,
       senderTgId: source.senderTgId,
       senderName: source.senderName,
       sentAt: source.sentAt,

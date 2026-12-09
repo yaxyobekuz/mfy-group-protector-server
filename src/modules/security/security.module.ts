@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 
 import { BotSecurityController, SecurityController } from "./security.controller";
+import { SecurityAiService } from "./security-ai.service";
 import { SecurityService } from "./security.service";
 import { ThreatFeedsService } from "./threat-feeds.service";
 
@@ -12,7 +13,7 @@ import { ThreatFeedsService } from "./threat-feeds.service";
  */
 @Module({
   controllers: [SecurityController, BotSecurityController],
-  providers: [SecurityService, ThreatFeedsService],
-  exports: [SecurityService, ThreatFeedsService],
+  providers: [SecurityService, SecurityAiService, ThreatFeedsService],
+  exports: [SecurityService, SecurityAiService, ThreatFeedsService],
 })
 export class SecurityModule {}

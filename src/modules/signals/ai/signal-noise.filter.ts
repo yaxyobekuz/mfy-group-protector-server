@@ -57,7 +57,10 @@ export type NoiseReason =
   | "qisqa-rozilik"
   | "hal-qilingan"
   | "e'lon-ogohlantirish"
-  | "aniq-narsa-yo'q";
+  | "aniq-narsa-yo'q"
+  | "telefon-sorov"
+  | "reklama-elon"
+  | "oddiy-savol";
 
 /**
  * Ob'ektsiz xabar shu uzunlikdan QISQA bo'lsa — to'siladi.
@@ -341,12 +344,53 @@ const SHORT_NOISE = prep(RAW_SHORT_NOISE);
  *
  * @returns To'silsa — SABABI, o'tsa — `null`.
  */
+
+const LOOKUP_REQUEST_PATTERNS = [
+  /(?:nomeri|raqami|tel(?:efon)?i?)\s*(?:kimda|bormi|kerak|bering|tashlang|\u043a\u0438\u043c\u0434\u0430|\u0431\u043e\u0440\u043c\u0438|\u043a\u0435\u0440\u0430\u043a)/i,
+  /(?:\u043d\u043e\u043c\u0435\u0440\u0438|\u0440\u0430\u049b\u0430\u043c\u0438|\u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0438)\s*(?:\u043a\u0438\u043c\u0434\u0430|\u0431\u043e\u0440\u043c\u0438|\u043a\u0435\u0440\u0430\u043a|\u0431\u0435\u0440\u0438\u043d\u0433|\u0442\u0430\u0448\u043b\u0430\u043d\u0433)/i,
+  /(?:silka(?:si|sini)?|ssilka(?:si|sini)?|havola(?:si|sini)?|link(?:i|ini)?)\s*(?:tashla|yubor|ber|kimda|\u0442\u0430\u0448\u043b\u0430|\u044e\u0431\u043e\u0440|\u0431\u0435\u0440|\u043a\u0438\u043c\u0434\u0430)/i,
+  /(?:\u0441\u0438\u043b\u043a\u0430\u0441\u0438\u043d\u0438|\u0441\u0441\u044b\u043b\u043a\u0430\u0441\u0438\u043d\u0438|\u0441\u0441\u0438\u043b\u043a\u0430\u0441\u0438\u043d\u0438)\s*(?:\u0442\u0430\u0448\u043b\u0430|\u044e\u0431\u043e\u0440|\u0431\u0435\u0440|\u043a\u0438\u043c\u0434\u0430)/i,
+  /(?:guruhga|gruppaga|guruppaga|gurripani|\u0433\u0440\u0443\u043f\u043f\u0430\u0433\u0430|\u0433\u0443\u0440\u0440\u0438\u043f\u0430\u043d\u0438)\s*(?:qo['\u02bc]?sh|\u049b\u045e\u0448|\u043a\u0443\u0448|\u043a\u043e\u0448)/i,
+];
+
+const CIVIC_EMERGENCY_HINT = /(?:avariya|\u0430\u0432\u0430\u0440\u0438\u044f|yoril|\u0451\u0440\u0438\u043b|uzil|\u0443\u0437\u0438\u043b|yonib|\u0451\u043d\u0438\u0431|singan|\u0441\u0438\u043d\u0433\u0430\u043d|oqib|\u043e\u049b\u0438\u0431|ishlamay|\u0438\u0448\u043b\u0430\u043c\u0430\u0439|transformator|\u0442\u0440\u0430\u043d\u0441\u0444\u043e\u0440\u043c\u0430\u0442\u043e\u0440|kanalizatsiya|\u043a\u0430\u043d\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f|quvur|\u049b\u0443\u0432\u0443\u0440|svetsiz|\u0441\u0432\u0435\u0442\u0441\u0438\u0437|suvsiz|\u0441\u0443\u0432\u0441\u0438\u0437|gazsiz|\u0433\u0430\u0437\u0441\u0438\u0437|kundan beri|\u043a\u0443\u043d\u0434\u0430\u043d \u0431\u0435\u0440\u0438|soatdan beri|\u0441\u043e\u0430\u0442\u0434\u0430\u043d \u0431\u0435\u0440\u0438)/i;
+
+const AD_PROMO_PATTERNS = [
+  /@[a-z0-9_]{4,}/i,
+  /(?:^|\s)(?:sotiladi|ijaraga|taksi|ish bor|reklama|sotaman|\u0441\u043e\u0442\u0438\u043b\u0430\u0434\u0438|\u0438\u0436\u0430\u0440\u0430\u0433\u0430|\u0442\u0430\u043a\u0441\u0438|\u0438\u0448 \u0431\u043e\u0440|\u0440\u0435\u043a\u043b\u0430\u043c\u0430|\u0441\u043e\u0442\u0430\u043c\u0430\u043d)(?:$|\s|[.,!?])/i,
+];
+
+const FAILURE_DETAIL_HINT = /(?:kundan beri|\u043a\u0443\u043d\u0434\u0430\u043d \u0431\u0435\u0440\u0438|soatdan beri|\u0441\u043e\u0430\u0442\u0434\u0430\u043d \u0431\u0435\u0440\u0438|haftadan beri|\u04b3\u0430\u0444\u0442\u0430\u0434\u0430\u043d \u0431\u0435\u0440\u0438|yorildi|\u0451\u0440\u0438\u043b\u0434\u0438|uzildi|\u0443\u0437\u0438\u043b\u0434\u0438|yonib|\u0451\u043d\u0438\u0431|singan|\u0441\u0438\u043d\u0433\u0430\u043d|oqib|\u043e\u049b\u0438\u0431|avariya|\u0430\u0432\u0430\u0440\u0438\u044f|ishlamayapti|\u0438\u0448\u043b\u0430\u043c\u0430\u044f\u043f\u0442\u0438|to['\u02bc]?lib|\u0442\u045e\u043b\u0438\u0431|bosdi|\u0431\u043e\u0441\u0434\u0438|yomon|\u0451\u043c\u043e\u043d|buzilgan|\u0431\u0443\u0437\u0438\u043b\u0433\u0430\u043d)/i;
+
+const PURE_INQUIRY_PATTERNS = [
+  /(?:o['\u02bc]?chadimi|\u045e\u0447\u0430\u0434\u0438\u043c\u0438|o['\u02bc]?chdimi|\u045e\u0447\u0434\u0438\u043c\u0438|yonamikin|\u0451\u043d\u0430\u043c\u0438\u043a\u0438\u043d|yonadimi|\u0451\u043d\u0430\u0434\u0438\u043c\u0438|qachon keladi|kchon keladi|\u049b\u0430\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|\u043a\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|xabar yo['\u02bc]?qmi|\u0445\u0430\u0431\u0430\u0440 \u0439\u045e\u049b\u043c\u0438|nma boldi|nima bo['\u02bc]?ldi|\u043d\u0438\u043c\u0430 \u0431\u045e\u043b\u0434\u0438|keladimi|\u043a\u0435\u043b\u0430\u0434\u0438\u043c\u0438|beriladimi|\u0431\u0435\u0440\u0438\u043b\u0430\u0434\u0438\u043c\u0438|yoqildimi|\u0451\u049b\u0438\u043b\u0434\u0438\u043c\u0438|ishlayaptimi|\u0438\u0448\u043b\u0430\u044f\u043f\u0442\u0438\u043c\u0438)/i,
+];
+
+function detectHeuristicNoise(raw: string): NoiseReason | null {
+  const trimmed = raw.trim().replace(/[\u2018\u2019\u02bc`]/g, "'");
+  if (!trimmed) return "matn-yo'q";
+  if (LOOKUP_REQUEST_PATTERNS.some((re) => re.test(trimmed))) return "telefon-sorov";
+  if (!CIVIC_EMERGENCY_HINT.test(trimmed) && AD_PROMO_PATTERNS.some((re) => re.test(trimmed))) {
+    return "reklama-elon";
+  }
+  if (trimmed.length <= 80 && !FAILURE_DETAIL_HINT.test(trimmed) && PURE_INQUIRY_PATTERNS.some((re) => re.test(trimmed))) {
+    return "oddiy-savol";
+  }
+  return null;
+}
+
+export function isNoiseSignal(raw: string): boolean {
+  return detectNoise(raw) !== null;
+}
+
 export function detectNoise(rawText: string): NoiseReason | null {
   const text = normalize(rawText);
 
   // ── 1. MATN YO'QMI ──────────────────────────────────────────────
   // ⚠️ Emoji, stiker izohi, faqat raqam — promptdagi 3-holat.
   if (letterCount(text) < 2) return "matn-yo'q";
+  const heuristic = detectHeuristicNoise(rawText);
+  if (heuristic) return heuristic;
 
   // ── 2. FAQAT HAVOLAMI ───────────────────────────────────────────
   // ⚠️ Havola OLIB TASHLANIB qolgan matn qaraladi: havola YONIDA

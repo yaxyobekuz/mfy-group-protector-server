@@ -1,5 +1,6 @@
 import { Transform, Type } from "class-transformer";
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -86,6 +87,31 @@ export class ReportThreatDto {
 }
 
 // ── PANEL YUBORADIGAN ──────────────────────────────────────────────
+
+export class VerifySecurityMessageDto {
+  @IsOptional()
+  @IsString()
+  chatId?: string;
+
+  @IsString()
+  @MaxLength(4096)
+  text!: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  urls?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  matchedReason?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  urlHost?: string;
+}
 
 export class ListSecurityQuery extends PaginationQuery {
   @IsOptional() @IsString() chatId?: string;

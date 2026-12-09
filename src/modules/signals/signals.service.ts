@@ -41,7 +41,7 @@ import {
   MAX_RECENT_IN_PROMPT,
   MAX_RECENT_SUMMARY,
 } from "./ai/signal-ai.constants";
-import { detectNoise, fingerprint, topicKey } from "./ai/signal-noise.filter";
+import { detectNoise, fingerprint, isNoiseSignal, topicKey } from "./ai/signal-noise.filter";
 import { truncate } from "../../common/text.util";
 import type { AttachSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
 
@@ -305,11 +305,30 @@ export class SignalsService {
        * to'plamda yozilgan signallarni ko'radi (`guard.recent`
        * yangilanadi), ya'ni takror aynan shu yerda ham kamayadi.
        */
+      const candidateMessages = [];
+      const preFilteredNoiseIds: string[] = [];
+      for (const message of messages) {
+        if (isNoiseSignal(message.text) && (!message.replyToText || detectNoise(message.text) !== "aniq-narsa-yo'q")) {
+          preFilteredNoiseIds.push(message.id);
+        } else {
+          candidateMessages.push(message);
+        }
+      }
+      if (preFilteredNoiseIds.length > 0) {
+        await this.prisma.groupMessage.updateMany({
+          where: { id: { in: preFilteredNoiseIds } },
+          data: { analyzedAt: new Date() },
+        });
+        analyzed += preFilteredNoiseIds.length;
+        filtered += preFilteredNoiseIds.length;
+      }
+      if (candidateMessages.length === 0) continue;
+
       let offset = 0;
 
-      while (offset < messages.length) {
+      while (offset < candidateMessages.length) {
         const result = await this.ai.analyze(
-          messages.slice(offset),
+          candidateMessages.slice(offset),
           analyzableCategories,
           guard.recent,
         );

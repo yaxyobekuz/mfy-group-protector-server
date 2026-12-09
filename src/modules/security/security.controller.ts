@@ -29,6 +29,7 @@ import {
   type RequestUser,
 } from "../../common/decorators";
 import { toScope } from "../../common/scope.util";
+import { SecurityAiService } from "./security-ai.service";
 import { SecurityService } from "./security.service";
 import { ThreatFeedsService } from "./threat-feeds.service";
 import {
@@ -38,6 +39,7 @@ import {
   ReportThreatDto,
   SetFeedEnabledDto,
   SetGuardDto,
+  VerifySecurityMessageDto,
 } from "./dto/security.dto";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -48,6 +50,7 @@ import {
 export class BotSecurityController {
   constructor(
     private readonly security: SecurityService,
+    private readonly securityAi: SecurityAiService,
     private readonly feeds: ThreatFeedsService,
   ) {}
 
@@ -87,6 +90,14 @@ export class BotSecurityController {
   @HttpCode(201)
   report(@Body() dto: ReportThreatDto) {
     return this.security.report(dto);
+  }
+
+  /** Chegaraviy (borderline) xabarni AI orqali tasdiqlash. */
+  @BotOnly()
+  @Post("verify-message")
+  @HttpCode(200)
+  verifyMessage(@Body() dto: VerifySecurityMessageDto) {
+    return this.securityAi.verifyMessage(dto);
   }
 }
 
