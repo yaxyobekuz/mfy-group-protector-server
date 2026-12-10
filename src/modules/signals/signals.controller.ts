@@ -1,5 +1,4 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
-
 import {
   CurrentUser,
   RequirePermissions,
@@ -9,7 +8,12 @@ import { toScope } from "../../common/scope.util";
 import { SignalsService } from "./signals.service";
 import { SignalsJob } from "./signals.job";
 import { SignalAiService } from "./ai/signal-ai.service";
-import { AttachSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
+import {
+  AttachSignalDto,
+  DismissSignalDto,
+  ListSignalsQuery,
+  ReturnSignalDismissDto,
+} from "./dto/signals.dto";
 
 @Controller("signals")
 export class SignalsController {
@@ -25,13 +29,18 @@ export class SignalsController {
     return this.signals.list(toScope(user), query);
   }
 
-  @Get("counts")
+  @Get("stats")
   @RequirePermissions("signals.view")
-  counts(@CurrentUser() user: RequestUser) {
-    return this.signals.getCounts(toScope(user));
+  stats(@CurrentUser() user: RequestUser, @Query() query: ListSignalsQuery) {
+    return this.signals.getStats(toScope(user), query);
   }
 
-  /** Tahlil holati — panelda "oxirgi tekshiruv" satri. */
+  @Get("counts")
+  @RequirePermissions("signals.view")
+  counts(@CurrentUser() user: RequestUser, @Query() query: ListSignalsQuery) {
+    return this.signals.getStats(toScope(user), query);
+  }
+
   @Get("status")
   @RequirePermissions("signals.view")
   status() {
@@ -42,17 +51,6 @@ export class SignalsController {
     };
   }
 
-  /**
-   * HOZIR TEKSHIRISH.
-   *
-   * ⚠️ ALOHIDA RUXSAT (`signals.run`): har bosishda AI so'rovi
-   * ketadi, ya'ni PUL sarflanadi. Hisobot uchun kirgan odam uni
-   * qayta-qayta bosib turmasligi kerak.
-   *
-   * ⚠️ BIR VAQTDA BITTA AYLANISH — `SignalsJob` ichida
-   * kafolatlanadi: ikkinchi chaqiruv yangi aylanish boshlamaydi,
-   * birinchisini KUTADI.
-   */
   @Post("run")
   @RequirePermissions("signals.run")
   @HttpCode(200)
@@ -70,6 +68,17 @@ export class SignalsController {
     return this.signals.attach(id, dto, toScope(user));
   }
 
+  @Post(":id/attach")
+  @RequirePermissions("signals.attach")
+  @HttpCode(200)
+  attachPost(
+    @Param("id") id: string,
+    @Body() dto: AttachSignalDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.signals.attach(id, dto, toScope(user));
+  }
+
   @Patch(":id/dismiss")
   @RequirePermissions("signals.dismiss")
   dismiss(
@@ -78,5 +87,34 @@ export class SignalsController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.signals.dismiss(id, dto, toScope(user));
+  }
+
+  @Post(":id/dismiss")
+  @RequirePermissions("signals.dismiss")
+  @HttpCode(200)
+  dismissPost(
+    @Param("id") id: string,
+    @Body() dto: DismissSignalDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.signals.dismiss(id, dto, toScope(user));
+  }
+
+  @Post(":id/dismiss/approve")
+  @RequirePermissions("signals.dismiss")
+  @HttpCode(200)
+  approveDismiss(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.signals.approveDismiss(id, toScope(user));
+  }
+
+  @Post(":id/dismiss/return")
+  @RequirePermissions("signals.dismiss")
+  @HttpCode(200)
+  returnDismiss(
+    @Param("id") id: string,
+    @Body() dto: ReturnSignalDismissDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.signals.returnDismiss(id, dto.note, toScope(user));
   }
 }

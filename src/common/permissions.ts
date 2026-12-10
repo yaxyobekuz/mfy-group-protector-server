@@ -197,13 +197,14 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
     // `citizens.manage` va `security.guard` bilan AYNI sabab.
   ],
   viewer: [
-    "groups.view",
-    "security.view",
-    "signals.view",
     "issues.view",
+    "issues.resolve",
+    "issues.comment",
     "territory.view",
     "reports.view",
-    "citizens.view",
+    "signals.view",
+    "signals.attach",
+    "signals.dismiss",
   ],
 };
 

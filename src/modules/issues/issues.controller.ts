@@ -12,6 +12,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -37,7 +38,7 @@ import {
   ResolveIssueDto,
   SaveAssignmentRuleDto,
 } from "./dto/issues.dto";
-import { UpdateCategoryDto, UpdateIssueTerritoryDto } from "./dto/issues.dto";
+import { ReturnApprovalDto, UpdateCategoryDto, UpdateIssueTerritoryDto } from "./dto/issues.dto";
 
 @Controller("issues")
 export class IssuesController {
@@ -54,8 +55,8 @@ export class IssuesController {
 
   @Get("stats")
   @RequirePermissions("issues.view")
-  stats(@CurrentUser() user: RequestUser) {
-    return this.issues.getStats(toScope(user));
+  stats(@CurrentUser() user: RequestUser, @Query() query: ListIssuesQuery) {
+    return this.issues.getStats(toScope(user), query);
   }
 
   // ── IJROCHI QOIDALARI ────────────────────────────────────────────
@@ -135,6 +136,24 @@ export class IssuesController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.issues.resolve(id, dto, toScope(user));
+  }
+
+  @Post(":id/reject/approve")
+  @RequirePermissions("issues.resolve")
+  @HttpCode(200)
+  approveReject(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.issues.approveReject(id, toScope(user));
+  }
+
+  @Post(":id/reject/return")
+  @RequirePermissions("issues.resolve")
+  @HttpCode(200)
+  returnReject(
+    @Param("id") id: string,
+    @Body() dto: ReturnApprovalDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.issues.returnReject(id, dto.note, toScope(user));
   }
 
   @Patch(":id/reopen")

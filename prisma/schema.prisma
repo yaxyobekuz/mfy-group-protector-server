@@ -287,9 +287,13 @@ model User {
   guardedGroups      TelegramGroup[]     @relation("GroupGuardBy")
   attachedSignals    GroupSignal[]       @relation("SignalAttachedBy")
   dismissedSignals   GroupSignal[]       @relation("SignalDismissedBy")
+  dismissRequestedSignals GroupSignal[] @relation("SignalDismissRequestedBy")
+  dismissReviewedSignals  GroupSignal[] @relation("SignalDismissReviewedBy")
   authoredIssues     Issue[]             @relation("IssueAuthor")
   assignedIssues     Issue[]             @relation("IssueAssignee")
   reviewedIssues     Issue[]             @relation("IssueReviewedBy")
+  rejectRequestedIssues   Issue[]       @relation("IssueRejectRequestedBy")
+  rejectReviewedIssues    Issue[]       @relation("IssueRejectReviewedBy")
   issueComments      IssueComment[]
   sessions           Session[]
   assignmentRules    DistrictAssignee[]  @relation("AssignmentRuleUser")
@@ -550,6 +554,8 @@ enum SignalStatus {
   attached
   /// "Bu muammo emas".
   dismissed
+  /// "Tasdiqlash kutilmoqda" — kuzatuvchi rad etishni so'radi.
+  dismiss_pending
 }
 
 /// AI TOPGAN SIGNAL — "bu gap muammoga o'xshaydi".
@@ -638,6 +644,12 @@ model GroupSignal {
   dismissedBy     String?   @map("dismissed_by")
   dismissedAt     DateTime? @map("dismissed_at")
   dismissedReason String?   @map("dismissed_reason")
+  dismissReason      String?   @map("dismiss_reason")
+  dismissRequestedBy String?   @map("dismiss_requested_by")
+  dismissRequestedAt DateTime? @map("dismiss_requested_at")
+  dismissReviewedBy  String?   @map("dismiss_reviewed_by")
+  dismissReviewedAt  DateTime? @map("dismiss_reviewed_at")
+  dismissReviewNote  String?   @map("dismiss_review_note")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -647,6 +659,8 @@ model GroupSignal {
   category      IssueCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   attachedUser  User?          @relation("SignalAttachedBy", fields: [attachedBy], references: [id], onDelete: SetNull)
   dismissedUser User?          @relation("SignalDismissedBy", fields: [dismissedBy], references: [id], onDelete: SetNull)
+  dismissRequestedUser User?  @relation("SignalDismissRequestedBy", fields: [dismissRequestedBy], references: [id], onDelete: SetNull)
+  dismissReviewedUser  User?  @relation("SignalDismissReviewedBy", fields: [dismissReviewedBy], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt(sort: Desc)])
   @@index([chatId, status])
@@ -915,6 +929,13 @@ model Issue {
   resolution String?
   reviewedBy String?   @map("reviewed_by")
   reviewedAt DateTime? @map("reviewed_at")
+  rejectPending       Boolean   @default(false) @map("reject_pending")
+  rejectRequestReason String?   @map("reject_request_reason")
+  rejectRequestedBy   String?   @map("reject_requested_by")
+  rejectRequestedAt   DateTime? @map("reject_requested_at")
+  rejectReviewedBy    String?   @map("reject_reviewed_by")
+  rejectReviewedAt    DateTime? @map("reject_reviewed_at")
+  rejectReviewNote    String?   @map("reject_review_note")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -927,6 +948,8 @@ model Issue {
   citizen     Citizen?          @relation(fields: [citizenId], references: [id], onDelete: SetNull)
   assignee    User?             @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   reviewer    User?             @relation("IssueReviewedBy", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  rejectRequestedUser User?   @relation("IssueRejectRequestedBy", fields: [rejectRequestedBy], references: [id], onDelete: SetNull)
+  rejectReviewedUser  User?   @relation("IssueRejectReviewedBy", fields: [rejectReviewedBy], references: [id], onDelete: SetNull)
   comments    IssueComment[]
   attachments IssueAttachment[]
   signal      GroupSignal?

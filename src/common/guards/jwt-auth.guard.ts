@@ -115,6 +115,7 @@ export class JwtAuthGuard implements CanActivate {
         scopeKind: true,
         districtId: true,
         permissions: true,
+        assignmentRules: { select: { categoryId: true } },
         isActive: true,
         isArchived: true,
       },
@@ -138,6 +139,7 @@ export class JwtAuthGuard implements CanActivate {
       scopeKind: user.scopeKind,
       districtId: user.districtId,
       permissions: user.permissions,
+      assignedCategoryIds: user.assignmentRules.map((r) => r.categoryId),
     };
 
     (request as Request & { user: RequestUser }).user = requestUser;

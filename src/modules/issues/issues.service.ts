@@ -201,57 +201,75 @@ export class IssuesService {
   //  O'QISH
   // ═══════════════════════════════════════════════════════════════
 
+  private buildWhere(
+    scope: ScopeContext,
+    query: Partial<ListIssuesQuery> = {},
+  ): Prisma.IssueWhereInput {
+    const and: Prisma.IssueWhereInput[] = [];
+    const scopeClause = mahallaScopeWhere(scope, {
+      includeUnassigned: isProvinceWide(scope),
+    }) as Prisma.IssueWhereInput;
+    if (Object.keys(scopeClause).length > 0) {
+      and.push(scopeClause);
+    }
+
+    if (query.status) and.push({ status: query.status });
+    if (query.priority) and.push({ priority: query.priority });
+    if (query.source) and.push({ source: query.source });
+    if (query.categoryId) and.push({ categoryId: query.categoryId });
+
+    if (query.mahallaId) {
+      and.push({ mahallaId: query.mahallaId });
+    } else if (query.districtId) {
+      and.push({ mahalla: { districtId: query.districtId } });
+    }
+
+    if (query.assigneeId) and.push({ assigneeId: query.assigneeId });
+    if (query.overdue) {
+      and.push({ dueAt: { lt: new Date() }, status: { notIn: CLOSED_STATUSES } });
+    }
+    if (query.suspicious) and.push({ isSuspicious: true });
+    if (query.duplicates === true) and.push({ duplicateOfId: { not: null } });
+    if (query.duplicates === false) and.push({ duplicateOfId: null });
+    if (query.rejectPending === true) {
+      and.push({ rejectPending: true, status: { notIn: CLOSED_STATUSES } });
+    }
+    if (query.rejectPending === false) {
+      and.push({ rejectPending: false });
+    }
+
+    if (query.from) {
+      const fromDate = new Date(query.from);
+      if (!Number.isNaN(fromDate.getTime())) {
+        and.push({ createdAt: { gte: fromDate } });
+      }
+    }
+    if (query.to) {
+      const rawTo = /^d{4}-d{2}-d{2}$/.test(query.to)
+        ? `${query.to}T23:59:59.999Z`
+        : query.to;
+      const toDate = new Date(rawTo);
+      if (!Number.isNaN(toDate.getTime())) {
+        and.push({ createdAt: { lte: toDate } });
+      }
+    }
+
+    const q = query.search?.trim();
+    if (q) {
+      and.push({
+        OR: [
+          { title: { contains: q, mode: "insensitive" } },
+          { body: { contains: q, mode: "insensitive" } },
+          { publicNo: { contains: q, mode: "insensitive" } },
+        ],
+      });
+    }
+
+    return and.length > 0 ? { AND: and } : {};
+  }
+
   async list(scope: ScopeContext, query: ListIssuesQuery): Promise<Paginated<unknown>> {
-    const where = {
-      // ⚠️ `includeUnassigned`: hududi qo'yilmagan muammo (botdan
-      // kelgani) ko'rinishi kerak — aks holda u jim turib qolardi.
-      ...mahallaScopeWhere(scope, { includeUnassigned: isProvinceWide(scope) }),
-      ...(query.status ? { status: query.status } : {}),
-      ...(query.priority ? { priority: query.priority } : {}),
-      ...(query.source ? { source: query.source } : {}),
-      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-      /*
-       * TUMAN FILTRI — xaritadan o'tish uchun.
-       *
-       * ⚠️ `mahallaId` USTUN TURADI: ikkisi birga kelsa, aniqrog'i
-       * (MFY) tanlanadi. Ikkalasini ham qo'llash mumkin edi, lekin
-       * "boshqa tumandagi MFY" kombinatsiyasi BO'SH ro'yxat berib,
-       * foydalanuvchi sababini topa olmasdi.
-       *
-       * ⚠️ QAMROV USTIDAN O'TMAYDI: bu `where` ga QO'SHILADI
-       * (`mahallaScopeWhere` yuqorida) — tuman xodimi boshqa
-       * tumanni so'rasa ham AND sharti uni bo'sh qaytaradi.
-       */
-      ...(query.mahallaId
-        ? { mahallaId: query.mahallaId }
-        : query.districtId
-          ? { mahalla: { districtId: query.districtId } }
-          : {}),
-      ...(query.assigneeId ? { assigneeId: query.assigneeId } : {}),
-      // ⚠️ `overdue` — MUDDATI O'TGAN VA HALI YOPILMAGAN. Yopilgan
-      // muammoning muddati o'tgani ahamiyatsiz: u allaqachon hal
-      // qilingan.
-      ...(query.overdue
-        ? { dueAt: { lt: new Date() }, status: { notIn: CLOSED_STATUSES } }
-        : {}),
-      ...(query.suspicious ? { isSuspicious: true } : {}),
-      /**
-       * ⚠️ `true` — FAQAT TAKRORIYLARI, `false` — FAQAT ASOSIYLARI.
-       * Berilmasa HAMMASI: standart ro'yxat to'liq bo'lishi kerak,
-       * aks holda murojaat "yo'qolgan" dek ko'rinardi.
-       */
-      ...(query.duplicates === true ? { duplicateOfId: { not: null } } : {}),
-      ...(query.duplicates === false ? { duplicateOfId: null } : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { title: { contains: query.search, mode: "insensitive" as const } },
-              { body: { contains: query.search, mode: "insensitive" as const } },
-              { publicNo: { contains: query.search, mode: "insensitive" as const } },
-            ],
-          }
-        : {}),
-    };
+    const where = this.buildWhere(scope, query);
 
     const [issues, total] = await Promise.all([
       this.prisma.issue.findMany({
@@ -267,9 +285,7 @@ export class IssuesService {
           assignee: { select: { id: true, firstName: true, lastName: true } },
           author: { select: { id: true, firstName: true, lastName: true } },
           citizen: { select: { id: true, firstName: true, lastName: true } },
-          // ⚠️ TAKRORIYLAR SONI RO'YXATDA KO'RINADI: "bu bitta
-          // murojaat emas, 20 ta odam yozgan" degan ma'lumot xodimga
-          // ustuvorlikni tushunish uchun kerak.
+          rejectRequestedUser: { select: { id: true, firstName: true, lastName: true } },
           _count: { select: { comments: true, duplicates: true } },
         },
       }),
@@ -289,8 +305,6 @@ export class IssuesService {
       mahalla: issue.mahalla,
       assignee: issue.assignee,
       author: issue.author,
-      // ⚠️ MOBIL MUROJAATDA MUALLIF FUQARO: panel `source==="mobile"`
-      // da shuni ko'rsatadi.
       citizen: issue.citizen
         ? {
             id: issue.citizen.id,
@@ -298,24 +312,20 @@ export class IssuesService {
           }
         : null,
       dueAt: issue.dueAt,
-      // ⚠️ MUDDAT — MO'LJAL, MAJBURIYAT EMAS: tizim o'tganda hech
-      // narsa qilmaydi, faqat panelda ajratib ko'rsatadi
-      // (schema'dagi izoh).
       isOverdue:
         issue.dueAt !== null &&
         issue.dueAt.getTime() < now &&
         !CLOSED_STATUSES.includes(issue.status),
       commentCount: issue._count.comments,
-      /**
-       * ⚠️ TAKRORIYLAR SONI: "bu bitta murojaat emas, 20 ta odam
-       * yozgan" — ustuvorlikni tushunish uchun eng muhim belgi.
-       */
       duplicateCount: issue._count.duplicates,
-      /** ⚠️ O'ZI TAKRORIYMI (asosiysi boshqa yozuv). */
       isDuplicate: issue.duplicateOfId !== null,
       duplicateOfId: issue.duplicateOfId,
       isSuspicious: issue.isSuspicious,
       suspicionReason: issue.suspicionReason,
+      rejectPending: issue.rejectPending,
+      rejectRequestReason: issue.rejectRequestReason,
+      rejectRequestedAt: issue.rejectRequestedAt,
+      rejectRequestedBy: issue.rejectRequestedUser,
       createdAt: issue.createdAt,
       resolvedAt: issue.reviewedAt,
     }));
@@ -339,17 +349,12 @@ export class IssuesService {
         },
         assignee: { select: { id: true, firstName: true, lastName: true } },
         author: { select: { id: true, firstName: true, lastName: true } },
-        // ⚠️ MOBIL MUROJAAT MUALLIFI — FUQARO (`citizenId`), xodim emas.
-        // Panel uni "Yuborgan" sifatida ko'rsatadi.
         citizen: {
           select: { id: true, firstName: true, lastName: true, username: true, phone: true, telegramId: true },
         },
         reviewer: { select: { id: true, firstName: true, lastName: true } },
-        /**
-         * ⚠️ TAKRORIYLAR RO'YXATI: xodim "shu bitta javob 20
-         * odamga ketadi" degan narsani KO'RISHI kerak — aks holda u
-         * javobni bitta odamga yozgandek yozardi.
-         */
+        rejectRequestedUser: { select: { id: true, firstName: true, lastName: true } },
+        rejectReviewedUser: { select: { id: true, firstName: true, lastName: true } },
         duplicates: {
           select: {
             id: true,
@@ -360,7 +365,6 @@ export class IssuesService {
           orderBy: { createdAt: "asc" },
         },
         duplicateOf: { select: { id: true, publicNo: true, title: true } },
-        // Fuqaro yuborgan dalil fayllari.
         attachments: {
           select: { id: true, kind: true, path: true, mimeType: true, size: true },
           orderBy: { createdAt: "asc" },
@@ -384,21 +388,28 @@ export class IssuesService {
     return issue;
   }
 
-  async getStats(scope: ScopeContext) {
-    const scopeWhere = mahallaScopeWhere(scope, {
-      includeUnassigned: isProvinceWide(scope),
-    });
+  async getStats(scope: ScopeContext, query: Partial<ListIssuesQuery> = {}) {
+    const where = this.buildWhere(scope, query);
 
-    const [byStatus, overdue, unassignedMahalla] = await Promise.all([
+    const [byStatus, overdue, unmapped, rejectPending] = await Promise.all([
       this.prisma.issue.groupBy({
         by: ["status"],
-        where: scopeWhere,
+        where,
         _count: { _all: true },
       }),
       this.prisma.issue.count({
-        where: { ...scopeWhere, dueAt: { lt: new Date() }, status: { notIn: CLOSED_STATUSES } },
+        where: {
+          AND: [where, { dueAt: { lt: new Date() }, status: { notIn: CLOSED_STATUSES } }],
+        },
       }),
-      this.prisma.issue.count({ where: { ...scopeWhere, mahallaId: null } }),
+      this.prisma.issue.count({
+        where: { AND: [where, { mahallaId: null }] },
+      }),
+      this.prisma.issue.count({
+        where: {
+          AND: [where, { rejectPending: true, status: { notIn: CLOSED_STATUSES } }],
+        },
+      }),
     ]);
 
     const counts: Record<string, number> = {
@@ -409,11 +420,22 @@ export class IssuesService {
     };
     for (const row of byStatus) counts[row.status] = row._count._all;
 
+    const total = counts.new! + counts.in_progress! + counts.resolved! + counts.rejected!;
+    const open = counts.new! + counts.in_progress!;
+    const denom = total - counts.rejected!;
+    const resolveRate = denom > 0 ? Math.round((counts.resolved! / denom) * 1000) / 10 : 0;
+
     return {
       ...counts,
-      open: counts.new! + counts.in_progress!,
+      total,
+      open,
       overdue,
-      unassignedMahalla,
+      resolved: counts.resolved!,
+      rejected: counts.rejected!,
+      resolveRate,
+      unmapped,
+      unassignedMahalla: unmapped,
+      rejectPending,
     };
   }
 
@@ -524,24 +546,81 @@ export class IssuesService {
       );
     }
 
+    const resolutionText = dto.resolution.trim();
+
+    if (dto.rejected) {
+      if (resolutionText.length < 15) {
+        throw new BadRequestException(
+          "Rad etish sababi kamida 15 ta belgidan iborat bo'lishi kerak",
+        );
+      }
+
+      if (scope.role === "viewer") {
+        const now = new Date();
+        await this.prisma.issue.update({
+          where: { id },
+          data: {
+            rejectPending: true,
+            rejectRequestReason: resolutionText,
+            rejectRequestedBy: scope.userId,
+            rejectRequestedAt: now,
+            rejectReviewedBy: null,
+            rejectReviewedAt: null,
+            rejectReviewNote: null,
+          },
+        });
+
+        await this.prisma.issueComment.create({
+          data: {
+            issueId: id,
+            userId: scope.userId,
+            body: `Rad etish so'rovi yuborildi (tuman operatori tasdig'ini kutmoqda): ${resolutionText}`,
+            isPublic: false,
+          },
+        });
+
+        this.logger.log(
+          `[AUDIT] issue.reject_requested issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId} role=${scope.role}`,
+        );
+
+        return {
+          id: issue.id,
+          publicNo: issue.publicNo,
+          status: issue.status,
+          title: issue.title,
+          rejectPending: true,
+        };
+      }
+    }
+
     const status = dto.rejected ? IssueStatus.rejected : IssueStatus.resolved;
+    const now = new Date();
 
     const updated = await this.prisma.issue.update({
       where: { id },
       data: {
         status,
-        resolution: dto.resolution.trim(),
+        resolution: resolutionText,
         reviewedBy: scope.userId,
-        reviewedAt: new Date(),
+        reviewedAt: now,
+        rejectPending: false,
+        ...(dto.rejected
+          ? {
+              rejectReviewedBy: scope.userId,
+              rejectReviewedAt: now,
+              rejectReviewNote: null,
+            }
+          : {}),
       },
       select: { id: true, publicNo: true, status: true, title: true },
     });
 
-    // ⚠️ XABAR YUBORISH ASOSIY AMALDAN KEYIN VA UNI TO'XTATMAYDI:
-    // Telegram yiqilsa muammo baribir yopilgan bo'lib qolishi kerak.
-    // `notify` ichida xato ushlanadi. Manzil `replyChatId` dan: botda
-    // chat, mobilda fuqaroning shaxsiy chati, signalda — null (ketmaydi).
-    const resolutionText = dto.resolution.trim();
+    if (dto.rejected) {
+      this.logger.log(
+        `[AUDIT] issue.rejected issueId=${id} publicNo=${updated.publicNo} actor=${scope.userId} role=${scope.role}`,
+      );
+    }
+
     if (!dto.rejected && issue.source === IssueSource.signal) {
       const meta =
         issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
@@ -582,8 +661,6 @@ export class IssuesService {
       });
     }
 
-    // ⚠️ FUQAROGA HAL BO'LGANI UCHUN QO'SHIMCHA BALL — faqat HAL
-    // QILINGANDA (rad etilganda emas: `points.ts` "jazo emas" izohi).
     if (!dto.rejected && issue.citizenId) {
       await this.prisma.citizen
         .update({
@@ -593,25 +670,120 @@ export class IssuesService {
         .catch(() => undefined);
     }
 
-    /**
-     * ── TAKRORIY MUROJAATLAR BIRGA YOPILADI ───────────────────
-     *
-     * ⚠️ HAQIQIY HOLATDAN: transformator o'chsa, guruhda 20 odam
-     * "svet o'chdi" deb yozadi. Ularning har biriga ALOHIDA javob
-     * yozish bitta ishni yigirma marta qilish degani edi — va
-     * xodim oxirgi beshtasini yozmay qo'yardi.
-     *
-     * ⚠️ JAVOB HAMMASIGA KETADI: har fuqaro o'z murojaatiga
-     * javob olishi kerak (ilovada "murojaatlarim" — uning haqqi).
-     * Faqat asosiysiga javob berilsa, qolgan 19 odam javobsiz
-     * qolardi.
-     *
-     * ⚠️ YOPILGANLARI TEGILMAYDI: kimdir qo'lda yopib ulgurgan
-     * bo'lishi mumkin va uning javobi qayta yozilmasligi kerak.
-     */
     await this.closeDuplicates(id, dto, scope, updated.publicNo);
 
     return updated;
+  }
+
+  async approveReject(id: string, scope: ScopeContext) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException("Faqat tuman operatori yoki ma'mur tasdiqlay oladi");
+    }
+
+    const issue = await this.loadForWrite(id, scope);
+
+    if (CLOSED_STATUSES.includes(issue.status)) {
+      throw new BadRequestException("Bu muammo allaqachon yopilgan");
+    }
+    if (!issue.rejectPending) {
+      throw new BadRequestException("Bu murojaatda kutilayotgan rad etish so'rovi yo'q");
+    }
+
+    const reason = issue.rejectRequestReason?.trim() || "Rad etildi";
+    const now = new Date();
+
+    const updated = await this.prisma.issue.update({
+      where: { id },
+      data: {
+        status: IssueStatus.rejected,
+        resolution: reason,
+        reviewedBy: scope.userId,
+        reviewedAt: now,
+        rejectPending: false,
+        rejectReviewedBy: scope.userId,
+        rejectReviewedAt: now,
+        rejectReviewNote: null,
+      },
+      select: { id: true, publicNo: true, status: true, title: true },
+    });
+
+    await this.prisma.issueComment.create({
+      data: {
+        issueId: id,
+        userId: scope.userId,
+        body: `Rad etish so'rovi tasdiqlandi. Sabab: ${reason}`,
+        isPublic: false,
+      },
+    });
+
+    // replyChatId() returns null for signal-source issues -> never sends group reply
+    await this.notify.sendResolution({
+      chatId: this.replyChatId(issue),
+      publicNo: updated.publicNo,
+      title: updated.title,
+      resolution: reason,
+      rejected: true,
+    });
+
+    await this.closeDuplicates(
+      id,
+      { resolution: reason, rejected: true },
+      scope,
+      updated.publicNo,
+    );
+
+    this.logger.log(
+      `[AUDIT] issue.reject_approved issueId=${id} publicNo=${updated.publicNo} actor=${scope.userId} requestedBy=${issue.rejectRequestedBy ?? "none"}`,
+    );
+
+    return updated;
+  }
+
+  async returnReject(id: string, note: string, scope: ScopeContext) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException("Faqat tuman operatori yoki ma'mur qaytara oladi");
+    }
+
+    const cleanNote = note.trim();
+    if (cleanNote.length < 5) {
+      throw new BadRequestException("Izoh kamida 5 ta belgidan iborat bo'lishi kerak");
+    }
+
+    const issue = await this.loadForWrite(id, scope);
+
+    if (!issue.rejectPending) {
+      throw new BadRequestException("Bu murojaatda kutilayotgan rad etish so'rovi yo'q");
+    }
+
+    await this.prisma.issue.update({
+      where: { id },
+      data: {
+        rejectPending: false,
+        rejectReviewedBy: scope.userId,
+        rejectReviewedAt: new Date(),
+        rejectReviewNote: cleanNote,
+      },
+    });
+
+    await this.prisma.issueComment.create({
+      data: {
+        issueId: id,
+        userId: scope.userId,
+        body: `Rad etish so'rovi qaytarildi: ${cleanNote}`,
+        isPublic: false,
+      },
+    });
+
+    this.logger.log(
+      `[AUDIT] issue.reject_returned issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId} requestedBy=${issue.rejectRequestedBy ?? "none"}`,
+    );
+
+    return {
+      id: issue.id,
+      publicNo: issue.publicNo,
+      status: issue.status,
+      rejectPending: false,
+    };
   }
 
   /**
@@ -771,7 +943,11 @@ export class IssuesService {
       select: {
         id: true,
         publicNo: true,
+        title: true,
         status: true,
+        rejectPending: true,
+        rejectRequestReason: true,
+        rejectRequestedBy: true,
         source: true,
         sourceMeta: true,
         categoryId: true,

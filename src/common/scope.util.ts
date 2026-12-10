@@ -38,6 +38,7 @@ export interface ScopeContext {
    * qo'yilganda u DARHOL amal qilishi kerak.
    */
   permissions: string[];
+  assignedCategoryIds?: string[];
 }
 
 /**
@@ -55,6 +56,7 @@ export const toScope = (user: RequestUser): ScopeContext => ({
   scopeKind: user.scopeKind,
   districtId: user.districtId,
   permissions: user.permissions,
+  assignedCategoryIds: user.assignedCategoryIds ?? [],
 });
 
 /**

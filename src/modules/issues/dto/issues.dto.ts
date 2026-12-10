@@ -78,6 +78,9 @@ export class ListIssuesQuery extends PaginationQuery {
    */
   @IsOptional() @toBool() @IsBoolean() duplicates?: boolean;
 
+  @IsOptional() @toBool() @IsBoolean() rejectPending?: boolean;
+  @IsOptional() @IsString() @MaxLength(32) from?: string;
+  @IsOptional() @IsString() @MaxLength(32) to?: string;
   @IsOptional() @IsString() @MaxLength(120) search?: string;
 }
 
@@ -101,6 +104,12 @@ export class ResolveIssueDto {
 
   /** `true` → rad etildi, `false`/berilmagan → hal qilindi. */
   @IsOptional() @IsBoolean() rejected?: boolean;
+}
+
+export class ReturnApprovalDto {
+  @IsString()
+  @Length(5, 2000)
+  note!: string;
 }
 
 export class AddCommentDto {

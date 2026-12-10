@@ -69,6 +69,7 @@ export interface AuthResult extends TokenPair {
     districtId: string | null;
     districtName: string | null;
     permissions: string[];
+    assignedCategoryIds: string[];
   };
 }
 
@@ -120,7 +121,13 @@ export class AuthService {
       throw new ForbiddenException("Hisob faol emas — ma'muriyatga murojaat qiling");
     }
 
-    const tokens = await this.issueTokens(user.id, user.username, meta);
+    const [tokens, assignees] = await Promise.all([
+      this.issueTokens(user.id, user.username, meta),
+      this.prisma.districtAssignee.findMany({
+        where: { userId: user.id },
+        select: { categoryId: true },
+      }),
+    ]);
 
     await this.prisma.user.update({
       where: { id: user.id },
@@ -145,6 +152,7 @@ export class AuthService {
           user.role === "owner"
             ? (ROLE_DEFAULT_PERMISSIONS.admin ?? [])
             : user.permissions,
+        assignedCategoryIds: assignees.map((a) => a.categoryId),
       },
     };
   }

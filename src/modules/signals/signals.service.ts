@@ -19,6 +19,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -32,7 +33,7 @@ import {
   type ScopeContext,
 } from "../../common/scope.util";
 import { paginate, type Paginated } from "../../common/dto/pagination.dto";
-import { IssueSource, SignalSeverity, SignalStatus } from "@prisma/client";
+import { IssueSource, Prisma, SignalSeverity, SignalStatus } from "@prisma/client";
 import { IssuesService } from "../issues/issues.service";
 import { env } from "../../config/env.config";
 import { SettingsService } from "../settings/settings.service";
@@ -589,41 +590,79 @@ export class SignalsService {
   //  PANEL
   // ═══════════════════════════════════════════════════════════════
 
+  private buildFilterWhere(
+    scope: ScopeContext,
+    query: Partial<ListSignalsQuery> = {},
+    options: { includeStatus: boolean },
+  ): Prisma.GroupSignalWhereInput {
+    const and: Prisma.GroupSignalWhereInput[] = [];
+    const scopeClause = signalScopeWhere(scope, {
+      includeUnassigned: isProvinceWide(scope),
+    }) as Prisma.GroupSignalWhereInput;
+    if (Object.keys(scopeClause).length > 0) {
+      and.push(scopeClause);
+    }
+
+    if (options.includeStatus) {
+      and.push({ status: query.status ?? SignalStatus.new });
+    }
+    if (query.kind) and.push({ kind: query.kind });
+    if (query.severity) and.push({ severity: query.severity });
+
+    const chatId = query.chatId || query.groupId;
+    if (chatId) and.push({ chatId });
+    if (query.categoryId) and.push({ categoryId: query.categoryId });
+
+    if (query.mahallaId) {
+      and.push({ group: { mahallaId: query.mahallaId } });
+    } else if (query.districtId) {
+      and.push({ group: { mahalla: { districtId: query.districtId } } });
+    }
+
+    if (query.from) {
+      const fromDate = new Date(query.from);
+      if (!Number.isNaN(fromDate.getTime())) {
+        and.push({ createdAt: { gte: fromDate } });
+      }
+    }
+    if (query.to) {
+      const rawTo = /^d{4}-d{2}-d{2}$/.test(query.to)
+        ? `${query.to}T23:59:59.999Z`
+        : query.to;
+      const toDate = new Date(rawTo);
+      if (!Number.isNaN(toDate.getTime())) {
+        and.push({ createdAt: { lte: toDate } });
+      }
+    }
+
+    const q = query.search?.trim();
+    if (q) {
+      and.push({
+        OR: [
+          { summary: { contains: q, mode: "insensitive" } },
+          { originalText: { contains: q, mode: "insensitive" } },
+          { senderName: { contains: q, mode: "insensitive" } },
+        ],
+      });
+    }
+
+    return and.length > 0 ? { AND: and } : {};
+  }
+
+  private async getViewerAssignedCategoryIds(userId: string): Promise<Set<string>> {
+    const rules = await this.prisma.districtAssignee.findMany({
+      where: { userId },
+      select: { categoryId: true },
+    });
+    return new Set(rules.map((r) => r.categoryId));
+  }
+
   async list(scope: ScopeContext, query: ListSignalsQuery): Promise<Paginated<unknown>> {
-    const where = {
-      ...signalScopeWhere(scope, { includeUnassigned: isProvinceWide(scope) }),
-      // ⚠️ STANDART HOLDA FAQAT `new`: e'tiborsiz qoldirilganlar
-      // o'chirilmaydi (AI xatosini ko'rish uchun), lekin ular ishga
-      // xalaqit bermasligi kerak.
-      status: query.status ?? SignalStatus.new,
-      ...(query.kind ? { kind: query.kind } : {}),
-      ...(query.severity ? { severity: query.severity } : {}),
-      ...(query.chatId ? { chatId: query.chatId } : {}),
-      /**
-       * ⚠️ `categoryId` — AI TAXMINI bo'yicha filtr. Hisobotda
-       * "Kommunal bo'yicha 40 signal" ko'ringanda operator shu
-       * yerga o'tib, AYNAN o'sha 40 tasini ko'rishi kerak — aks
-       * holda hisobot "qiziqarli raqam", lekin ishga aylanmaydi.
-       */
-      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-      /* ⚠️ `mahallaId` USTUN (issues bilan ayni mantiq). */
-      ...(query.mahallaId
-        ? { group: { mahallaId: query.mahallaId } }
-        : query.districtId
-          ? { group: { mahalla: { districtId: query.districtId } } }
-          : {}),
-      ...(query.search
-        ? { summary: { contains: query.search, mode: "insensitive" as const } }
-        : {}),
-    };
+    const where = this.buildFilterWhere(scope, query, { includeStatus: true });
 
     const [signals, total] = await Promise.all([
       this.prisma.groupSignal.findMany({
         where,
-        // ⚠️ `severity` BO'YICHA SARALANMAYDI, `createdAt` bo'yicha:
-        // yuqori jiddiylikdagi eski signal yangisini pastga surib,
-        // "bugun nima bo'ldi" degan savolni ko'rinmas qilardi.
-        // Jiddiylik — FILTR, saralash emas.
         orderBy: { createdAt: "desc" },
         skip: query.skip,
         take: query.limit,
@@ -638,15 +677,13 @@ export class SignalsService {
               },
             },
           },
-          // ⚠️ `color` VA `parent` HAM: panelda yo'nalish hamma
-          // joyda O'Z rangi bilan ko'rinadi, yakka "Ichimlik suvi"
-          // esa kontekstsiz qoladi (hisobot jadvali bilan ayni
-          // mantiq).
           category: {
             select: { id: true, name: true, color: true, parent: { select: { name: true } } },
           },
           attachedUser: { select: { id: true, firstName: true, lastName: true } },
           dismissedUser: { select: { id: true, firstName: true, lastName: true } },
+          dismissRequestedUser: { select: { id: true, firstName: true, lastName: true } },
+          dismissReviewedUser: { select: { id: true, firstName: true, lastName: true } },
           issue: { select: { id: true, publicNo: true, status: true } },
         },
       }),
@@ -659,13 +696,6 @@ export class SignalsService {
       severity: signal.severity,
       summary: signal.summary,
       status: signal.status,
-
-      /**
-       * ⚠️ AI TAXMINI — `null` BO'LISHI MUMKIN va panel buni
-       * AJRATIB ko'rsatadi ("yo'nalish aniqlanmadi"). Bo'sh joy
-       * qoldirilsa, operator "Boshqa" deb o'ylab, hisobotdagi
-       * raqamni noto'g'ri o'qiydi.
-       */
       category: signal.category
         ? {
             id: signal.category.id,
@@ -674,7 +704,6 @@ export class SignalsService {
             color: signal.category.color,
           }
         : null,
-
       senderTgId: signal.senderTgId,
       senderName: signal.senderName,
       senderUsername: signal.senderUsername,
@@ -684,7 +713,6 @@ export class SignalsService {
       messageCount: signal.messageCount,
       model: signal.model,
       createdAt: signal.createdAt,
-
       group: {
         chatId: signal.group.chatId,
         title: signal.group.title,
@@ -692,61 +720,67 @@ export class SignalsService {
         isPrivate: !signal.group.username,
         mahalla: signal.group.mahalla,
       },
-
       messageLink: this.buildMessageLink(signal.group, signal.messageId),
-
       issue: signal.issue,
       attachedBy: signal.attachedUser,
       attachedAt: signal.attachedAt,
       dismissedBy: signal.dismissedUser,
       dismissedAt: signal.dismissedAt,
-      dismissedReason: signal.dismissedReason,
+      dismissedReason: signal.dismissedReason ?? signal.dismissReason,
+      dismissReason: signal.dismissReason ?? signal.dismissedReason,
+      dismissRequestedBy: signal.dismissRequestedUser,
+      dismissRequestedAt: signal.dismissRequestedAt,
+      dismissReviewedBy: signal.dismissReviewedUser,
+      dismissReviewedAt: signal.dismissReviewedAt,
+      dismissReviewNote: signal.dismissReviewNote,
     }));
 
     return paginate(items, total, query);
   }
 
-  /** Holat bo'yicha sanoq — tabdagi belgi uchun. */
-  async getCounts(scope: ScopeContext) {
-    const scopeWhere = signalScopeWhere(scope, {
-      includeUnassigned: isProvinceWide(scope),
-    });
+  async getStats(scope: ScopeContext, query: Partial<ListSignalsQuery> = {}) {
+    const baseWhere = this.buildFilterWhere(scope, query, { includeStatus: false });
 
-    const rows = await this.prisma.groupSignal.groupBy({
-      by: ["status"],
-      where: scopeWhere,
-      _count: { _all: true },
-    });
+    const [rows, highSeverity] = await Promise.all([
+      this.prisma.groupSignal.groupBy({
+        by: ["status"],
+        where: baseWhere,
+        _count: { _all: true },
+      }),
+      this.prisma.groupSignal.count({
+        where: {
+          AND: [
+            baseWhere,
+            { status: SignalStatus.new, severity: SignalSeverity.high },
+          ],
+        },
+      }),
+    ]);
 
-    const counts: Record<string, number> = { new: 0, attached: 0, dismissed: 0 };
+    const counts: Record<string, number> = {
+      new: 0,
+      attached: 0,
+      dismissed: 0,
+      dismiss_pending: 0,
+    };
     for (const row of rows) counts[row.status] = row._count._all;
 
-    // Yangi signallar orasida nechtasi yuqori jiddiylikda — panelda
-    // alohida ko'rsatiladi.
-    const highNew = await this.prisma.groupSignal.count({
-      where: { ...scopeWhere, status: SignalStatus.new, severity: "high" },
-    });
-
-    return { ...counts, highNew };
+    return {
+      newCount: counts.new,
+      highSeverity,
+      attached: counts.attached,
+      dismissPending: counts.dismiss_pending,
+      dismissed: counts.dismissed,
+      new: counts.new,
+      dismiss_pending: counts.dismiss_pending,
+      highNew: highSeverity,
+    };
   }
 
-  /**
-   * SIGNALNI MUAMMOGA AYLANTIRADI — "tezkor biriktirish".
-   *
-   * Odam kategoriya tanlaydi, qolgan hamma narsa signaldan
-   * ko'chiriladi.
-   *
-   * ⚠️ MUALLIF — BIRIKTIRGAN ODAM, xabar egasi emas. Sabab:
-   * `Issue.authorId` `users` jadvaliga ishora qiladi, guruhda yozgan
-   * odam esa AHOLI — u tizimda foydalanuvchi EMAS. Haqiqiy manba
-   * yo'qolmaydi: ismi, guruh nomi va xabar havolasi `sourceMeta` da
-   * qoladi.
-   *
-   * ⚠️ JAVOB BOTGA KETMAYDI: `authorChatId` ATAYLAB bo'sh
-   * qoldiriladi. To'ldirilsa, muammo yopilganda javob O'SHA MFY
-   * GURUHIGA yuborilardi — bot esa u yerda KUZATUVCHI va hech narsa
-   * yozmasligi kerak.
-   */
+  async getCounts(scope: ScopeContext, query: Partial<ListSignalsQuery> = {}) {
+    return this.getStats(scope, query);
+  }
+
   async attach(id: string, dto: AttachSignalDto, scope: ScopeContext) {
     const signal = await this.prisma.groupSignal.findUnique({
       where: { id },
@@ -765,7 +799,27 @@ export class SignalsService {
     if (!signal) throw new NotFoundException("Signal topilmadi");
 
     if (!canTouchDistrict(scope, signal.group.mahalla?.districtId ?? null)) {
-      throw new BadRequestException("Bu signal sizning qamrovingizda emas");
+      throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
+    }
+
+    let effectiveCategoryId: string | null = dto.categoryId ?? signal.categoryId;
+    if (scope.role === "viewer") {
+      const allowed = await this.getViewerAssignedCategoryIds(scope.userId);
+      if (!signal.categoryId || !allowed.has(signal.categoryId)) {
+        throw new ForbiddenException(
+          "Siz faqat o'z yo'nalishingizdagi signallarni murojaatga aylantira olasiz",
+        );
+      }
+      if (dto.categoryId && dto.categoryId !== signal.categoryId) {
+        throw new ForbiddenException(
+          "Yo'nalishni faqat tuman operatori o'zgartira oladi",
+        );
+      }
+      effectiveCategoryId = signal.categoryId;
+    }
+
+    if (!effectiveCategoryId) {
+      throw new BadRequestException("Yo'nalish tanlanishi shart");
     }
 
     if (signal.status === SignalStatus.attached) {
@@ -774,9 +828,6 @@ export class SignalsService {
 
     const link = this.buildMessageLink(signal.group, signal.messageId);
 
-    // ⚠️ MUAMMO VA SIGNAL BIR TRANZAKSIYADA: ikkisi orasida uzilish
-    // bo'lsa, muammo yaratilib, signal `new` holida qolardi — va u
-    // ikkinchi marta biriktirilib, IKKI muammo paydo bo'lardi.
     let matchedCitizenId: string | null = null;
     if (signal.senderTgId) {
       const citizen = await this.prisma.citizen.findUnique({
@@ -786,11 +837,12 @@ export class SignalsService {
       matchedCitizenId = citizen?.id ?? null;
     }
 
+    const categoryId = effectiveCategoryId;
     const issue = await this.prisma.$transaction(async (tx) => {
       const created = await this.issues.createFromSignal(
         tx,
         {
-          categoryId: dto.categoryId,
+          categoryId,
           mahallaId: signal.group.mahallaId,
           citizenId: matchedCitizenId,
           title: dto.title?.trim() || this.deriveTitle(signal.summary),
@@ -818,10 +870,6 @@ export class SignalsService {
         },
       );
 
-      // ⚠️ `updateMany` + HOLAT SHARTI — compare-and-swap. Ikki
-      // operator bir vaqtda bosgan holatda ikkinchisi 0 qator
-      // yangilaydi va xato oladi; `update` ishlatilsa ikkinchisi
-      // birinchining natijasini JIMGINA ustiga yozardi.
       const { count } = await tx.groupSignal.updateMany({
         where: { id, status: { not: SignalStatus.attached } },
         data: {
@@ -829,34 +877,35 @@ export class SignalsService {
           issueId: created.id,
           attachedBy: scope.userId,
           attachedAt: new Date(),
-          // Avval e'tiborsiz qoldirilgan bo'lsa — belgisi tozalanadi.
           dismissedBy: null,
           dismissedAt: null,
           dismissedReason: null,
+          dismissReason: null,
+          dismissRequestedBy: null,
+          dismissRequestedAt: null,
         },
       });
 
       if (count !== 1) {
-        throw new ConflictException(
-          "Signal holati o'zgardi — sahifani yangilab, qaytadan urinib ko'ring",
-        );
+        throw new ConflictException("Bu signal allaqachon muammoga biriktirilgan");
       }
 
       return created;
     });
 
+    this.logger.log(
+      `[AUDIT] signal.attached signalId=${id} issueId=${issue.id} actor=${scope.userId} role=${scope.role}`,
+    );
+
     return { signalId: id, issueId: issue.id, publicNo: issue.publicNo };
   }
 
-  /**
-   * E'TIBORSIZ QOLDIRADI — "bu muammo emas".
-   *
-   * ⚠️ O'CHIRILMAYDI: AI nimani noto'g'ri topganini ko'rish kerak —
-   * prompt aynan shu yozuvlarga qarab tuzatiladi. Ro'yxat standart
-   * holda faqat yangilarini ko'rsatadi, ya'ni bu yozuvlar ishga
-   * xalaqit bermaydi.
-   */
   async dismiss(id: string, dto: DismissSignalDto, scope: ScopeContext) {
+    const reason = dto.reason?.trim() ?? "";
+    if (reason.length < 15) {
+      throw new BadRequestException("Sabab kamida 15 ta belgidan iborat bo'lishi kerak");
+    }
+
     const signal = await this.prisma.groupSignal.findUnique({
       where: { id },
       include: { group: { select: { mahalla: { select: { districtId: true } } } } },
@@ -864,30 +913,143 @@ export class SignalsService {
     if (!signal) throw new NotFoundException("Signal topilmadi");
 
     if (!canTouchDistrict(scope, signal.group.mahalla?.districtId ?? null)) {
-      throw new BadRequestException("Bu signal sizning qamrovingizda emas");
+      throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
     }
 
-    // ⚠️ BIRIKTIRILGANNI E'TIBORSIZ QOLDIRIB BO'LMAYDI: muammo
-    // allaqachon rasmiy navbatda va signalni "bu muammo emas" deb
-    // belgilash ikki joyda qarama-qarshi haqiqat yaratardi.
-    // To'g'ri yo'l — muammoning O'ZINI rad etish.
     if (signal.status === SignalStatus.attached) {
       throw new ConflictException(
         "Muammoga biriktirilgan signalni e'tiborsiz qoldirib bo'lmaydi — muammoni rad eting",
       );
     }
 
+    if (scope.role === "viewer") {
+      const allowed = await this.getViewerAssignedCategoryIds(scope.userId);
+      if (!signal.categoryId || !allowed.has(signal.categoryId)) {
+        throw new ForbiddenException(
+          "Siz faqat o'z yo'nalishingizdagi signallar bo'yicha so'rov yubora olasiz",
+        );
+      }
+
+      await this.prisma.groupSignal.update({
+        where: { id },
+        data: {
+          status: SignalStatus.dismiss_pending,
+          dismissReason: reason,
+          dismissedReason: reason,
+          dismissRequestedBy: scope.userId,
+          dismissRequestedAt: new Date(),
+          dismissReviewedBy: null,
+          dismissReviewedAt: null,
+          dismissReviewNote: null,
+        },
+      });
+
+      this.logger.log(
+        `[AUDIT] signal.dismiss_requested signalId=${id} actor=${scope.userId} role=${scope.role}`,
+      );
+      return { id, status: SignalStatus.dismiss_pending };
+    }
+
+    const now = new Date();
     await this.prisma.groupSignal.update({
       where: { id },
       data: {
         status: SignalStatus.dismissed,
         dismissedBy: scope.userId,
-        dismissedAt: new Date(),
-        dismissedReason: dto.reason?.trim() || null,
+        dismissedAt: now,
+        dismissedReason: reason,
+        dismissReason: reason,
+        dismissReviewedBy: scope.userId,
+        dismissReviewedAt: now,
+        dismissReviewNote: null,
       },
     });
 
+    this.logger.log(
+      `[AUDIT] signal.dismissed signalId=${id} actor=${scope.userId} role=${scope.role}`,
+    );
     return { id, status: SignalStatus.dismissed };
+  }
+
+  async approveDismiss(id: string, scope: ScopeContext) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException("Faqat tuman operatori yoki ma'mur tasdiqlay oladi");
+    }
+
+    const signal = await this.prisma.groupSignal.findUnique({
+      where: { id },
+      include: { group: { select: { mahalla: { select: { districtId: true } } } } },
+    });
+    if (!signal) throw new NotFoundException("Signal topilmadi");
+
+    if (!canTouchDistrict(scope, signal.group.mahalla?.districtId ?? null)) {
+      throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
+    }
+
+    if (signal.status !== SignalStatus.dismiss_pending) {
+      throw new BadRequestException("Bu signal tasdiqlash kutilayotgan holatda emas");
+    }
+
+    const now = new Date();
+    const reason = signal.dismissReason ?? signal.dismissedReason ?? null;
+    await this.prisma.groupSignal.update({
+      where: { id },
+      data: {
+        status: SignalStatus.dismissed,
+        dismissedBy: scope.userId,
+        dismissedAt: now,
+        dismissedReason: reason,
+        dismissReason: reason,
+        dismissReviewedBy: scope.userId,
+        dismissReviewedAt: now,
+        dismissReviewNote: null,
+      },
+    });
+
+    this.logger.log(
+      `[AUDIT] signal.dismiss_approved signalId=${id} actor=${scope.userId} requestedBy=${signal.dismissRequestedBy ?? "none"}`,
+    );
+    return { id, status: SignalStatus.dismissed };
+  }
+
+  async returnDismiss(id: string, note: string, scope: ScopeContext) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException("Faqat tuman operatori yoki ma'mur qaytara oladi");
+    }
+
+    const cleanNote = note.trim();
+    if (cleanNote.length < 5) {
+      throw new BadRequestException("Izoh kamida 5 ta belgidan iborat bo'lishi kerak");
+    }
+
+    const signal = await this.prisma.groupSignal.findUnique({
+      where: { id },
+      include: { group: { select: { mahalla: { select: { districtId: true } } } } },
+    });
+    if (!signal) throw new NotFoundException("Signal topilmadi");
+
+    if (!canTouchDistrict(scope, signal.group.mahalla?.districtId ?? null)) {
+      throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
+    }
+
+    if (signal.status !== SignalStatus.dismiss_pending) {
+      throw new BadRequestException("Bu signal tasdiqlash kutilayotgan holatda emas");
+    }
+
+    await this.prisma.groupSignal.update({
+      where: { id },
+      data: {
+        status: SignalStatus.new,
+        dismissReviewedBy: scope.userId,
+        dismissReviewedAt: new Date(),
+        dismissReviewNote: cleanNote,
+      },
+    });
+
+    this.logger.log(
+      `[AUDIT] signal.dismiss_returned signalId=${id} actor=${scope.userId} requestedBy=${signal.dismissRequestedBy ?? "none"}`,
+    );
+    return { id, status: SignalStatus.new };
   }
 
   // ───────────────────────────────────────────────────────────────
