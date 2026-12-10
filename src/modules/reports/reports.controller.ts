@@ -11,7 +11,8 @@ import { XLSX_MIME } from "../../common/xlsx";
 import { ReportsService } from "./reports.service";
 import { ReportsExportService } from "./reports-export.service";
 import { ReportsCoverageService } from "./reports-coverage.service";
-import { DailyQuery, ReportQuery } from "./dto/reports.dto";
+import { ReportsSvodService } from "./reports-svod.service";
+import { DailyQuery, ReportQuery, SvodQuery } from "./dto/reports.dto";
 
 @Controller("reports")
 export class ReportsController {
@@ -19,6 +20,7 @@ export class ReportsController {
     private readonly reports: ReportsService,
     private readonly exporter: ReportsExportService,
     private readonly coverage: ReportsCoverageService,
+    private readonly svodService: ReportsSvodService,
   ) {}
 
   @Get("categories")
@@ -163,6 +165,17 @@ export class ReportsController {
       query,
     );
 
+    this.sendFile(response, filename, file);
+  }
+
+  @Get("svod.xlsx")
+  async svod(
+    @CurrentUser() user: RequestUser,
+    @Query() query: SvodQuery,
+    @Res() response: Response,
+  ): Promise<void> {
+    this.svodService.assertAllowed(user);
+    const { filename, file } = await this.svodService.generate(query);
     this.sendFile(response, filename, file);
   }
 

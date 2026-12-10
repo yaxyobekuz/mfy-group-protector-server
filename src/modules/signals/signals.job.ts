@@ -56,6 +56,7 @@ export class SignalsJob implements OnModuleInit {
 
   /** HOZIR ISHLAYOTGAN aylanish (bo'lmasa `null`). */
   private running: Promise<AnalysisSummary> | null = null;
+  private syncRunning: Promise<void> | null = null;
 
   private lastRunAt: Date | null = null;
   private lastResult: AnalysisSummary | null = null;
@@ -86,6 +87,23 @@ export class SignalsJob implements OnModuleInit {
    * izoh). `timeZone` berilgan: sozlamadagi oraliq Toshkent vaqtiga
    * nisbatan hisoblanadi.
    */
+  @Cron("*/5 * * * *", { timeZone: "Asia/Tashkent" })
+  async syncDeletedTick(): Promise<void> {
+    if (this.syncRunning) return;
+    this.syncRunning = this.signals
+      .syncDeletedMessages(150)
+      .then(() => undefined)
+      .catch((error) => {
+        this.logger.warn(
+          `O'chirilgan xabarlarni tekshirishda xato: ${(error as Error).message}`,
+        );
+      })
+      .finally(() => {
+        this.syncRunning = null;
+      });
+    await this.syncRunning;
+  }
+
   @Cron(CronExpression.EVERY_MINUTE, { timeZone: "Asia/Tashkent" })
   async tick(): Promise<void> {
     const config = await this.settings.get().catch(() => null);

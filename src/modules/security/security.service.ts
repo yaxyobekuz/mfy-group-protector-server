@@ -1,3 +1,4 @@
+import { Prisma, SignalStatus } from "@prisma/client";
 /**
  * XAVFSIZLIK — guruhda aniqlangan zararli kontent jurnali.
  *
@@ -219,6 +220,63 @@ export class SecurityService {
         })
       : await this.prisma.securityEvent.create({ data });
 
+    if (dto.action === "deleted" && dto.messageId) {
+      try {
+        const [msgRes, sigRes] = await Promise.all([
+          this.prisma.groupMessage.deleteMany({
+            where: { chatId: dto.chatId, messageId: dto.messageId },
+          }),
+          this.prisma.groupSignal.deleteMany({
+            where: {
+              chatId: dto.chatId,
+              messageId: dto.messageId,
+              issueId: null,
+              status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] },
+            },
+          }),
+        ]);
+
+        const attached = await this.prisma.groupSignal.findMany({
+          where: {
+            chatId: dto.chatId,
+            messageId: dto.messageId,
+            issueId: { not: null },
+          },
+          select: { issueId: true, issue: { select: { sourceMeta: true } } },
+        });
+        for (const item of attached) {
+          if (!item.issueId) continue;
+          const prev =
+            item.issue?.sourceMeta &&
+            typeof item.issue.sourceMeta === "object" &&
+            !Array.isArray(item.issue.sourceMeta)
+              ? (item.issue.sourceMeta as Record<string, unknown>)
+              : {};
+          if (!prev.deletedInGroup) {
+            await this.prisma.issue.update({
+              where: { id: item.issueId },
+              data: {
+                sourceMeta: {
+                  ...prev,
+                  deletedInGroup: true,
+                  deletedDetectedAt: new Date().toISOString(),
+                } as Prisma.InputJsonValue,
+              },
+            });
+          }
+        }
+
+        if (msgRes.count > 0 || sigRes.count > 0 || attached.length > 0) {
+          this.logger.log(
+            `Qalqon tozalash (${dto.chatId}/${dto.messageId}): xabar=${msgRes.count}, signal=${sigRes.count}, biriktirilgan=${attached.length}`,
+          );
+        }
+      } catch (cleanupErr) {
+        this.logger.warn(
+          `Qalqon signal tozalashda xato (${dto.chatId}/${dto.messageId}): ${(cleanupErr as Error).message}`,
+        );
+      }
+    }
     this.logger.warn(
       `${dto.chatId} — ${dto.kind} (${dto.reason}) → ${dto.action}`,
     );

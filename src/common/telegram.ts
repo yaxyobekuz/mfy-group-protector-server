@@ -248,3 +248,76 @@ export const copyMessage = (
      */
     ...(replyMarkup(options.buttons) ? { reply_markup: replyMarkup(options.buttons) } : {}),
   });
+
+
+export type MessageExistenceStatus = "exists" | "deleted" | "unknown";
+
+export interface TelegramMessageProbeResult {
+  status: MessageExistenceStatus;
+  retryAfter?: number;
+  description?: string;
+}
+
+const MESSAGE_DELETED_RE =
+  /message to react not found|message_id_invalid|message not found/i;
+const MESSAGE_EXISTS_EMPTY_REACTION_RE =
+  /reaction_empty|reaction_invalid/i;
+const PROBE_TRANSIENT_OR_ACCESS_RE =
+  /too many requests|429|chat not found|bot was kicked|bot is not a member|not enough rights|have no rights|admin|channel_private|forbidden|peer_id_invalid|group chat was deleted|reactions_too_many|reactions_disabled|timeout|abort|fetch failed|econn|etimedout/i;
+
+/**
+ * Telegram Bot API'da "xabar o'chirildi" hodisasi yo'q.
+ * setMessageReaction(reaction: []) jonli tekshirilgan xatti-harakati:
+ *  - Mavjud xabar: ok=true yoki 400 Bad Request: REACTION_EMPTY (ko'rinmas, reaksiyasiz)
+ *  - O'chirilgan xabar: 400 Bad Request: message to react not found / MESSAGE_ID_INVALID
+ *  - Huquq/tarmoq/429 xatolari: "unknown" (signal aslo noto'g'ri o'chirilmaydi)
+ */
+export const probeTelegramMessageExists = async (
+  chatId: string,
+  messageId: string | number,
+): Promise<TelegramMessageProbeResult> => {
+  const numericId = typeof messageId === "number" ? messageId : Number(messageId);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    return { status: "unknown", description: "invalid numeric messageId" };
+  }
+
+  const res = await callTelegram("setMessageReaction", {
+    chat_id: chatId,
+    message_id: numericId,
+    reaction: [],
+  });
+
+  if (res.ok) return { status: "exists" };
+
+  const description = (res.description ?? "").trim();
+
+  if (res.retryAfter || /too many requests|429/i.test(description)) {
+    return {
+      status: "unknown",
+      retryAfter: res.retryAfter ?? 5,
+      description,
+    };
+  }
+
+  if (res.blocked || PROBE_TRANSIENT_OR_ACCESS_RE.test(description)) {
+    return { status: "unknown", description };
+  }
+
+  if (MESSAGE_EXISTS_EMPTY_REACTION_RE.test(description)) {
+    return { status: "exists", description };
+  }
+
+  if (MESSAGE_DELETED_RE.test(description)) {
+    return { status: "deleted", description };
+  }
+
+  return { status: "unknown", description };
+};
+
+export const checkTelegramMessageExists = async (
+  chatId: string,
+  messageId: string | number,
+): Promise<MessageExistenceStatus> => {
+  const result = await probeTelegramMessageExists(chatId, messageId);
+  return result.status;
+};

@@ -26,6 +26,7 @@ import {
 } from "@nestjs/common";
 
 import { PrismaService } from "../../prisma/prisma.service";
+import { probeTelegramMessageExists } from "../../common/telegram";
 import {
   canTouchDistrict,
   isProvinceWide,
@@ -826,6 +827,29 @@ export class SignalsService {
       throw new ConflictException("Bu signal allaqachon muammoga biriktirilgan");
     }
 
+    if (signal.messageId) {
+      const existence = await probeTelegramMessageExists(
+        signal.chatId,
+        signal.messageId,
+      );
+      if (existence.status === "deleted") {
+        await Promise.all([
+          this.prisma.groupSignal.deleteMany({
+            where: { id: signal.id, issueId: null },
+          }),
+          this.prisma.groupMessage.deleteMany({
+            where: { chatId: signal.chatId, messageId: signal.messageId },
+          }),
+        ]);
+        this.logger.log(
+          `Biriktirishdan oldin o'chirilgan signal olib tashlandi: ${signal.id} (${signal.chatId}/${signal.messageId})`,
+        );
+        throw new BadRequestException(
+          "Bu xabar Telegram guruhidan o'chirilgan — signal avtomatik olib tashlandi",
+        );
+      }
+    }
+
     const link = this.buildMessageLink(signal.group, signal.messageId);
 
     let matchedCitizenId: string | null = null;
@@ -1201,5 +1225,133 @@ export class SignalsService {
     return firstSentence.length > 90
       ? `${firstSentence.slice(0, 90)}…`
       : firstSentence || "Guruhdan kelgan murojaat";
+  }
+
+  async syncDeletedMessages(limit = 150): Promise<{
+    checked: number;
+    deleted: number;
+    markedAttached: number;
+    rateLimited: boolean;
+  }> {
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+    const openSignals = await this.prisma.groupSignal.findMany({
+      where: {
+        issueId: null,
+        status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] },
+        messageId: { not: null },
+      },
+      select: { id: true, chatId: true, messageId: true },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+    });
+
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const attachedSignals = await this.prisma.groupSignal.findMany({
+      where: {
+        issueId: { not: null },
+        status: SignalStatus.attached,
+        messageId: { not: null },
+        createdAt: { gte: sevenDaysAgo },
+        issue: { status: { in: ["new", "in_progress"] } },
+      },
+      select: {
+        id: true,
+        chatId: true,
+        messageId: true,
+        issueId: true,
+        issue: { select: { sourceMeta: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    });
+
+    let checked = 0;
+    let deleted = 0;
+    let markedAttached = 0;
+    let rateLimited = false;
+    let consecutive429 = 0;
+
+    for (const sig of openSignals) {
+      if (!sig.messageId) continue;
+      checked++;
+      const res = await probeTelegramMessageExists(sig.chatId, sig.messageId);
+      if (res.retryAfter) {
+        rateLimited = true;
+        consecutive429++;
+        if (consecutive429 >= 3) break;
+        await sleep(Math.min((res.retryAfter + 1) * 1000, 15_000));
+        continue;
+      }
+      consecutive429 = 0;
+
+      if (res.status === "deleted") {
+        const removed = await this.prisma.groupSignal.deleteMany({
+          where: {
+            id: sig.id,
+            issueId: null,
+            status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] },
+          },
+        });
+        await this.prisma.groupMessage.deleteMany({
+          where: { chatId: sig.chatId, messageId: sig.messageId },
+        });
+        deleted += removed.count;
+      }
+
+      await sleep(80);
+    }
+
+    if (consecutive429 < 3) {
+      for (const sig of attachedSignals) {
+        if (!sig.messageId || !sig.issueId) continue;
+        const prev =
+          sig.issue?.sourceMeta &&
+          typeof sig.issue.sourceMeta === "object" &&
+          !Array.isArray(sig.issue.sourceMeta)
+            ? (sig.issue.sourceMeta as Record<string, unknown>)
+            : {};
+        if (prev.deletedInGroup) continue;
+
+        checked++;
+        const res = await probeTelegramMessageExists(sig.chatId, sig.messageId);
+        if (res.retryAfter) {
+          rateLimited = true;
+          consecutive429++;
+          if (consecutive429 >= 3) break;
+          await sleep(Math.min((res.retryAfter + 1) * 1000, 15_000));
+          continue;
+        }
+        consecutive429 = 0;
+
+        if (res.status === "deleted") {
+          await this.prisma.issue.update({
+            where: { id: sig.issueId },
+            data: {
+              sourceMeta: {
+                ...prev,
+                deletedInGroup: true,
+                deletedDetectedAt: new Date().toISOString(),
+              } as Prisma.InputJsonValue,
+            },
+          });
+          await this.prisma.groupMessage.deleteMany({
+            where: { chatId: sig.chatId, messageId: sig.messageId },
+          });
+          markedAttached++;
+        }
+
+        await sleep(80);
+      }
+    }
+
+    if (deleted > 0 || markedAttached > 0) {
+      this.logger.log(
+        `O'chirilgan xabarlar sinxronizatsiyasi: tekshirildi=${checked}, o'chirilgan signal=${deleted}, murojaat belgilandi=${markedAttached}`,
+      );
+    }
+
+    return { checked, deleted, markedAttached, rateLimited };
   }
 }

@@ -51,3 +51,9 @@ export class AssistantBody extends ReportQuery {
    */
   @IsString() @MinLength(3) @MaxLength(500) question!: string;
 }
+
+
+export class SvodQuery {
+  @IsOptional() @IsString() @MaxLength(40) from?: string;
+  @IsOptional() @IsString() @MaxLength(40) to?: string;
+}
