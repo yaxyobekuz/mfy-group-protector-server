@@ -15,6 +15,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   Param,
   Patch,
@@ -225,8 +226,16 @@ export class MobileController {
   @CitizenOnly()
   @RateLimit(THROTTLE.APPEAL)
   @Post("appeals")
-  create(@CurrentCitizen() citizen: RequestCitizen, @Body() dto: CreateAppealDto) {
-    return this.mobile.create(citizen, dto);
+  create(
+    @CurrentCitizen() citizen: RequestCitizen,
+    @Body() dto: CreateAppealDto,
+    @Headers("x-client-channel") clientChannel?: string,
+  ) {
+    const isMiniApp = clientChannel?.trim().toLowerCase() === "mini-app";
+    return this.mobile.create(citizen, dto, {
+      strict: isMiniApp || Boolean(dto.strictValidation),
+      channel: isMiniApp ? "mini-app" : "mobile",
+    });
   }
 
   @CitizenOnly()

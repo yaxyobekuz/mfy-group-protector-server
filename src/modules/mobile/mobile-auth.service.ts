@@ -453,14 +453,35 @@ export class MobileAuthService {
       ? sealSecret(SECRET_CONTEXT.APPLE_REFRESH, data.appleRefreshToken)
       : null;
 
+    const existing = await this.prisma.citizen.findUnique({
+      where: data.key,
+      select: { firstName: true, lastName: true },
+    });
+    const existingFirst = existing?.firstName?.trim() ?? "";
+    const existingLast = existing?.lastName?.trim() ?? "";
+    const hasCustomFullName =
+      existingFirst.length >= 2 &&
+      existingFirst.toLowerCase() !== "fuqaro" &&
+      existingLast.length >= 2;
+    const shouldUpdateName = nameIsFresh && !hasCustomFullName;
+
     const citizen = await this.prisma.citizen.upsert({
       where: data.key,
       update: {
         // ⚠️ ISM/FAMILIYA FAQAT MANBA ISHONCHLI BERGANDA YANGILANADI
         // (`nameIsFresh`). Apple ikkinchi kirishda ism bermaydi —
         // yuqoridagi izohga qarang.
-        ...(nameIsFresh
-          ? { firstName: data.firstName, lastName: data.lastName }
+        ...(shouldUpdateName
+          ? {
+              ...(existingFirst.length >= 2 && existingFirst.toLowerCase() !== "fuqaro"
+                ? {}
+                : { firstName: data.firstName }),
+              ...(existingLast.length >= 2
+                ? {}
+                : data.lastName
+                  ? { lastName: data.lastName }
+                  : {}),
+            }
           : {}),
         username: data.username,
         photoUrl: data.photoUrl,

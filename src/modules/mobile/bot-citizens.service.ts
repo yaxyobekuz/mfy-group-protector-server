@@ -54,28 +54,78 @@ export class BotCitizensService {
   async resolve(identity: BotCitizenIdentity): Promise<{ id: string }> {
     const telegramId = identity.telegramId.trim();
 
-    const firstName = identity.firstName?.trim() || "Fuqaro";
+    const incomingFirst = identity.firstName?.trim() || "";
+    const firstName = incomingFirst || "Fuqaro";
     const lastName = identity.lastName?.trim() || null;
     const username = identity.username?.trim() || null;
 
-    const citizen = await this.prisma.citizen.upsert({
+    const existing = await this.prisma.citizen.findUnique({
       where: { telegramId },
-      update: { firstName, lastName, username },
-      create: {
-        telegramId,
-        firstName,
-        lastName,
-        username,
-        languageCode: identity.languageCode?.trim().slice(0, 8) || "uz",
-        lastSeenAt: new Date(),
-      },
       select: {
         id: true,
+        firstName: true,
+        lastName: true,
         isBlocked: true,
         blockReason: true,
         lastSeenAt: true,
       },
     });
+
+    let citizen: {
+      id: string;
+      isBlocked: boolean;
+      blockReason: string | null;
+      lastSeenAt: Date | null;
+    };
+
+    if (existing) {
+      const existingFirst = existing.firstName?.trim() ?? "";
+      const existingLast = existing.lastName?.trim() ?? "";
+      const hasCustomFirst =
+        existingFirst.length >= 2 && existingFirst.toLowerCase() !== "fuqaro";
+      const hasCustomLast = existingLast.length >= 2;
+
+      const updateData: {
+        username: string | null;
+        firstName?: string;
+        lastName?: string | null;
+      } = { username };
+
+      if (!hasCustomFirst && incomingFirst.length >= 2 && incomingFirst.toLowerCase() !== "fuqaro") {
+        updateData.firstName = incomingFirst;
+      }
+      if (!hasCustomLast && lastName && lastName.length >= 2) {
+        updateData.lastName = lastName;
+      }
+
+      citizen = await this.prisma.citizen.update({
+        where: { id: existing.id },
+        data: updateData,
+        select: {
+          id: true,
+          isBlocked: true,
+          blockReason: true,
+          lastSeenAt: true,
+        },
+      });
+    } else {
+      citizen = await this.prisma.citizen.create({
+        data: {
+          telegramId,
+          firstName,
+          lastName,
+          username,
+          languageCode: identity.languageCode?.trim().slice(0, 8) || "uz",
+          lastSeenAt: new Date(),
+        },
+        select: {
+          id: true,
+          isBlocked: true,
+          blockReason: true,
+          lastSeenAt: true,
+        },
+      });
+    }
 
     /**
      * ── OXIRGI FAOLLIK ───────────────────────────────────────

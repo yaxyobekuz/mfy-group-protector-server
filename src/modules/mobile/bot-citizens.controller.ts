@@ -32,7 +32,7 @@
  * o'zi paydo bo'ladi.
  */
 
-import { Body, Controller, Get, HttpCode, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from "@nestjs/common";
 import { Type } from "class-transformer";
 import {
   IsEnum,
@@ -164,8 +164,11 @@ export class BotCitizensController {
 
   @BotOnly()
   @Get("territory")
-  territory() {
-    return this.mobile.territory();
+  territory(
+    @Query("districtId") districtId?: string,
+    @Query("search") search?: string,
+  ) {
+    return this.mobile.territory({ districtId, search });
   }
 
   // ── MUROJAATLAR ───────────────────────────────────────────────────
@@ -177,7 +180,10 @@ export class BotCitizensController {
 
     // ⚠️ `MobileService.create` CHAQIRILADI: chegara, ball, SLA,
     // fayl va AI imzosi SHU YERDA emas, o'sha yagona joyda.
-    return this.mobile.create({ id: citizen.id }, dto.appeal);
+    return this.mobile.create({ id: citizen.id }, dto.appeal, {
+      strict: true,
+      channel: "bot",
+    });
   }
 
   @BotOnly()

@@ -106,6 +106,8 @@ export class DevAuthDto {
 // ═══════════════════════════════════════════════════════════════════
 
 export class UpdateProfileDto {
+  @IsOptional() @IsString() @MaxLength(128) firstName?: string;
+  @IsOptional() @IsString() @MaxLength(128) lastName?: string;
   @IsOptional() @IsString() @MaxLength(32) phone?: string;
   @IsOptional() @IsString() districtId?: string;
   @IsOptional() @IsString() mahallaId?: string;
@@ -148,6 +150,8 @@ export class CreateAppealDto {
 
   /** AI taklifi imzosi (`analyze` javobidan) — `sourceMeta.ai` ga. */
   @IsOptional() @IsString() analysisToken?: string;
+
+  @IsOptional() @IsBoolean() strictValidation?: boolean;
 }
 
 export class AddAppealCommentDto {

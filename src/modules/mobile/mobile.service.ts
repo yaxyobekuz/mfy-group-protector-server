@@ -139,7 +139,17 @@ export class MobileService {
       requirePhone,
       /** ⚠️ Mijoz uchun TAYYOR javob: "hozir raqam so'rash kerakmi". */
       phoneNeeded: requirePhone && !citizen.phone,
+      fullNameNeeded: !this.hasValidFullName(citizen.firstName, citizen.lastName),
     };
+  }
+
+  private hasValidFullName(
+    firstName?: string | null,
+    lastName?: string | null,
+  ): boolean {
+    const fn = firstName?.trim() ?? "";
+    const ln = lastName?.trim() ?? "";
+    return fn.length >= 2 && fn.toLowerCase() !== "fuqaro" && ln.length >= 2;
   }
 
   /**
@@ -383,9 +393,29 @@ export class MobileService {
       }
     }
 
+    let firstName: string | undefined;
+    if (dto.firstName !== undefined) {
+      const cleaned = dto.firstName.trim();
+      if (cleaned.length < 2) {
+        throw new BadRequestException("Ism kamida 2 ta harfdan iborat bo'lishi kerak");
+      }
+      firstName = cleaned;
+    }
+
+    let lastName: string | undefined;
+    if (dto.lastName !== undefined) {
+      const cleaned = dto.lastName.trim();
+      if (cleaned.length < 2) {
+        throw new BadRequestException("Familiya kamida 2 ta harfdan iborat bo'lishi kerak");
+      }
+      lastName = cleaned;
+    }
+
     await this.prisma.citizen.update({
       where: { id: citizenId },
       data: {
+        ...(firstName !== undefined ? { firstName } : {}),
+        ...(lastName !== undefined ? { lastName } : {}),
         ...(phone !== undefined ? { phone } : {}),
         ...(dto.districtId !== undefined
           ? { districtId: dto.districtId || null, mahallaId: dto.mahallaId || null }
@@ -453,10 +483,10 @@ export class MobileService {
     }));
   }
 
-  async territory() {
-    // ⚠️ FUQARO UCHUN QAMROV YO'Q: butun viloyat ko'rinadi, lekin faqat
-    // `{id, name}` — xodimlarga ko'rinadigan rais telefoni, aholi soni
-    // bu yerda KERAK EMAS.
+  async territory(filter?: { districtId?: string; search?: string }) {
+    const districtId = filter?.districtId?.trim() || undefined;
+    const search = filter?.search?.trim() || undefined;
+
     const [districts, mahallas] = await Promise.all([
       this.prisma.district.findMany({
         where: { isArchived: false },
@@ -464,7 +494,11 @@ export class MobileService {
         select: { id: true, name: true },
       }),
       this.prisma.mahalla.findMany({
-        where: { isArchived: false },
+        where: {
+          isArchived: false,
+          ...(districtId ? { districtId } : {}),
+          ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
+        },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
         select: { id: true, name: true, districtId: true },
       }),
@@ -524,7 +558,7 @@ export class MobileService {
       where: { id, citizenId },
       include: {
         category: { select: { id: true, name: true, color: true, icon: true, orgName: true } },
-        mahalla: { select: { name: true } },
+        mahalla: { select: { name: true, district: { select: { name: true } } } },
         attachments: {
           select: { id: true, kind: true, path: true, mimeType: true },
           orderBy: { createdAt: "asc" },
@@ -566,7 +600,7 @@ export class MobileService {
         orgName: issue.category.orgName,
       },
       mahallaName: issue.mahalla?.name ?? null,
-      districtName: null,
+      districtName: issue.mahalla?.district?.name ?? null,
       attachments: issue.attachments.map((a) => ({
         id: a.id,
         kind: a.kind,
@@ -710,34 +744,40 @@ export class MobileService {
   //  YARATISH
   // ─────────────────────────────────────────────────────────────────
 
-  async create(citizen: { id: string }, dto: CreateAppealDto) {
+  async create(
+    citizen: { id: string },
+    dto: CreateAppealDto,
+    opts?: { strict?: boolean; channel?: "mobile" | "mini-app" | "bot" },
+  ) {
     await this.enforceDailyLimit(citizen.id);
 
-    /**
-     * ── TELEFONSIZ MUROJAAT QABUL QILINMAYDI ──────────────────────
-     *
-     * ⚠️ SABAB AMALIY, RASMIYATCHILIK EMAS. Telefonsiz murojaatda
-     * xodim odamga BOG'LANA OLMAYDI: Telegram ismi "ALHAMDULILLAX
-     * 🙌🙌" bo'lishi mumkin, hudud esa "Belgilanmagan". Murojaat
-     * navbatda turadi-yu, hal qilib bo'lmaydi.
-     *
-     * ⚠️ TEKSHIRUV SHU YERDA — UCHALA YO'L UCHUN BIRDAN: bot,
-     * mini-ilova va mobil ilova HAMMASI shu metodni chaqiradi
-     * (`bot-citizens.controller.ts` izohi). Mijozda tekshirilsa,
-     * uchta joyda uchta nusxa bo'lardi va bittasi albatta
-     * eskirardi.
-     *
-     * ⚠️ XATO MATNI MIJOZGA YO'L KO'RSATADI: u fuqaroga shundayligicha
-     * ko'rsatiladi, ya'ni "400 Bad Request" emas, nima qilish
-     * kerakligi yozilgan gap bo'lishi kerak.
-     */
-    if (await this.phoneRequired()) {
-      const owner = await this.prisma.citizen.findUnique({
-        where: { id: citizen.id },
-        select: { phone: true },
-      });
+    const strict = Boolean(opts?.strict || dto.strictValidation);
+    const channel = opts?.channel ?? (strict ? "mini-app" : "mobile");
 
-      if (!owner?.phone) {
+    const ownerRecord = await this.prisma.citizen.findUnique({
+      where: { id: citizen.id },
+      select: {
+        firstName: true,
+        lastName: true,
+        phone: true,
+        districtId: true,
+        mahallaId: true,
+      },
+    });
+
+    if (strict) {
+      if (!this.hasValidFullName(ownerRecord?.firstName, ownerRecord?.lastName)) {
+        throw new BadRequestException(
+          "Murojaat yuborish uchun ism va familiyangizni to'liq kiriting.",
+        );
+      }
+      if (!ownerRecord?.phone || !normalizePhone(ownerRecord.phone)) {
+        throw new BadRequestException(
+          "Murojaat yuborish uchun telefon raqamingizni kiriting — xodim siz bilan shu raqam orqali bog'lanadi.",
+        );
+      }
+    } else if (await this.phoneRequired()) {
+      if (!ownerRecord?.phone) {
         throw new BadRequestException(
           "Murojaat yuborish uchun telefon raqamingizni kiriting — xodim siz bilan shu raqam orqali bog'lanadi.",
         );
@@ -790,25 +830,82 @@ export class MobileService {
      * o'zgartirsa, eski murojaat eski MFY da qoladi — hisobot
      * o'zgarmasligi uchun aynan shunday bo'lishi kerak.
      */
-    let mahallaId = dto.mahallaId ?? null;
+    let mahallaId = dto.mahallaId?.trim() || null;
+    let resolvedDistrictId: string | null = null;
 
-    if (mahallaId) {
-      const mahalla = await this.prisma.mahalla.findUnique({
-        where: { id: mahallaId },
-        select: { id: true },
-      });
-      if (!mahalla) mahallaId = null; // noto'g'ri id — jim tashlanadi, murojaat yo'qolmaydi
+    if (strict) {
+      const requestedDistrictId = dto.districtId?.trim() || null;
+      const effectiveDistrictId = requestedDistrictId ?? ownerRecord?.districtId ?? null;
+      if (!effectiveDistrictId) {
+        throw new BadRequestException("Tuman yoki shaharni tanlang.");
+      }
+
+      if (!mahallaId) {
+        if (!requestedDistrictId || requestedDistrictId === ownerRecord?.districtId) {
+          mahallaId = ownerRecord?.mahallaId ?? null;
+        }
+      }
+      if (!mahallaId) {
+        throw new BadRequestException("Mahalla (MFY) ni tanlang.");
+      }
+
+      const [district, mahalla] = await Promise.all([
+        this.prisma.district.findFirst({
+          where: { id: effectiveDistrictId, isArchived: false },
+          select: { id: true },
+        }),
+        this.prisma.mahalla.findFirst({
+          where: { id: mahallaId, isArchived: false },
+          select: { id: true, districtId: true },
+        }),
+      ]);
+
+      if (!district) {
+        throw new BadRequestException("Tanlangan tuman yoki shahar topilmadi.");
+      }
+      if (!mahalla) {
+        throw new BadRequestException("Tanlangan mahalla (MFY) topilmadi.");
+      }
+      if (mahalla.districtId !== district.id) {
+        throw new BadRequestException("Tanlangan mahalla (MFY) bu tumanga tegishli emas.");
+      }
+
+      resolvedDistrictId = district.id;
+      mahallaId = mahalla.id;
+
+      const cleanAddress = dto.address?.trim() ?? "";
+      const hasAddress = cleanAddress.length >= 3;
+      const hasCoords =
+        dto.lat !== undefined &&
+        dto.lat !== null &&
+        dto.lng !== undefined &&
+        dto.lng !== null &&
+        Number.isFinite(dto.lat) &&
+        Number.isFinite(dto.lng);
+
+      if (!hasAddress && !hasCoords) {
+        throw new BadRequestException(
+          "Aniq manzil (ko'cha, uy, mo'ljal — kamida 3 belgi) yozing yoki geolokatsiyani belgilang.",
+        );
+      }
+    } else {
+      if (mahallaId) {
+        const mahalla = await this.prisma.mahalla.findUnique({
+          where: { id: mahallaId },
+          select: { id: true, districtId: true },
+        });
+        if (!mahalla) {
+          mahallaId = null;
+        } else {
+          resolvedDistrictId = mahalla.districtId;
+        }
+      }
+
+      if (!mahallaId) {
+        mahallaId = ownerRecord?.mahallaId ?? null;
+      }
     }
 
-    if (!mahallaId) {
-      const owner = await this.prisma.citizen.findUnique({
-        where: { id: citizen.id },
-        select: { mahallaId: true },
-      });
-      mahallaId = owner?.mahallaId ?? null;
-    }
-
-    // ── Fayllar: imzolangan tokenlardan tiklanadi ───────────────────
     const settings = await this.prisma.settings.findUnique({
       where: { id: "singleton" },
       select: { mobileMaxAttachments: true },
@@ -824,7 +921,7 @@ export class MobileService {
     const ai = dto.analysisToken ? this.verifyAi(dto.analysisToken) : null;
 
     const sourceMeta: Record<string, unknown> = {
-      channel: "mobile",
+      channel,
       flags: {
         hazard: Boolean(dto.isHazard),
         longStanding: Boolean(dto.isLongStanding),
@@ -936,7 +1033,13 @@ export class MobileService {
     await this.prisma.citizen
       .update({
         where: { id: citizen.id },
-        data: { points: { increment: POINTS.APPEAL_CREATED } },
+        data: {
+          points: { increment: POINTS.APPEAL_CREATED },
+          ...(resolvedDistrictId && mahallaId &&
+          (ownerRecord?.districtId !== resolvedDistrictId || ownerRecord?.mahallaId !== mahallaId)
+            ? { districtId: resolvedDistrictId, mahallaId }
+            : {}),
+        },
       })
       .catch(() => undefined);
 
