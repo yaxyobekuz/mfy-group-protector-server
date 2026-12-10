@@ -481,6 +481,8 @@ model GroupMessage {
 
   senderTgId String? @map("sender_tg_id")
   senderName String? @map("sender_name")
+  senderUsername   String?  @map("sender_username")
+  replyToMessageId String?  @map("reply_to_message_id")
 
   text String
 
@@ -606,6 +608,9 @@ model GroupSignal {
   /// ── MANBA (muhrlangan) ──────────────────────────────────────────
   senderTgId String?   @map("sender_tg_id")
   senderName String?   @map("sender_name")
+  senderUsername String? @map("sender_username")
+  senderPhone    String? @map("sender_phone")
+  originalText   String? @map("original_text")
   sentAt     DateTime? @map("sent_at")
 
   /// AI nechta xabarni ko'rib shu xulosaga kelgan — qamrov.

@@ -190,3 +190,9 @@ export class SaveAssignmentRuleDto {
    */
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(2160) slaHours?: number;
 }
+
+export class UpdateIssueTerritoryDto {
+  @IsString() mahallaId!: string;
+
+  @IsOptional() @IsBoolean() autoAssign?: boolean;
+}

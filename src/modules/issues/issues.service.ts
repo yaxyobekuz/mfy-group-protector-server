@@ -48,6 +48,7 @@ import type {
   CreateIssueDto,
   ListIssuesQuery,
   ResolveIssueDto,
+  UpdateIssueTerritoryDto,
 } from "./dto/issues.dto";
 
 /** Tranzaksiya ichida ishlatiladigan client turi. */
@@ -90,6 +91,7 @@ export class IssuesService {
       body: string;
       priority?: IssuePriority;
       authorId: string;
+      citizenId?: string | null;
       sourceMeta: Prisma.InputJsonValue;
     },
   ) {
@@ -126,6 +128,7 @@ export class IssuesService {
         body: input.body,
         priority: input.priority,
         authorId: input.authorId,
+        ...(input.citizenId ? { citizenId: input.citizenId } : {}),
         sourceMeta: input.sourceMeta,
         ...(auto
           ? { assigneeId: auto.assigneeId, dueAt: auto.dueAt, dueSource: "rule" }
@@ -462,8 +465,46 @@ export class IssuesService {
     return updated;
   }
 
+  /** Hududni (MFY) qo'lda biriktirish va xohishga ko'ra ijrochini avtomatik belgilash. */
+  async updateTerritory(
+    id: string,
+    dto: UpdateIssueTerritoryDto,
+    scope: ScopeContext,
+  ) {
+    const issue = await this.loadForWrite(id, scope);
+
+    const mahalla = await this.prisma.mahalla.findUnique({
+      where: { id: dto.mahallaId },
+      select: { id: true, districtId: true },
+    });
+    if (!mahalla) throw new NotFoundException("Mahalla topilmadi");
+    if (!isProvinceWide(scope) && !canTouchDistrict(scope, mahalla.districtId)) {
+      throw new ForbiddenException("Bu hudud sizning qamrovingizda emas");
+    }
+
+    const shouldAutoAssign = dto.autoAssign ?? issue.assigneeId === null;
+    const auto = shouldAutoAssign
+      ? await this.rules.fieldsFor(mahalla.id, issue.categoryId, issue.category.slaHours)
+      : null;
+
+    await this.prisma.issue.update({
+      where: { id },
+      data: {
+        mahallaId: mahalla.id,
+        ...(auto
+          ? {
+              assigneeId: auto.assigneeId,
+              ...(issue.dueAt === null ? { dueAt: auto.dueAt, dueSource: "rule" } : {}),
+            }
+          : {}),
+      },
+    });
+
+    return this.findOne(id, scope);
+  }
+
   /**
-   * YOPADI — hal qilindi yoki rad etildi.
+   * YOPADI – hal qilindi yoki rad etildi.
    *
    * ⚠️ `resolution` MAJBURIY: "hal qilindi" degan bo'sh yozuv
    * keyinchalik hech narsa bermaydi va aynan shu matn BOTDAGI
@@ -500,13 +541,46 @@ export class IssuesService {
     // Telegram yiqilsa muammo baribir yopilgan bo'lib qolishi kerak.
     // `notify` ichida xato ushlanadi. Manzil `replyChatId` dan: botda
     // chat, mobilda fuqaroning shaxsiy chati, signalda — null (ketmaydi).
-    await this.notify.sendResolution({
-      chatId: this.replyChatId(issue),
-      publicNo: updated.publicNo,
-      title: updated.title,
-      resolution: dto.resolution.trim(),
-      rejected: Boolean(dto.rejected),
-    });
+    const resolutionText = dto.resolution.trim();
+    if (!dto.rejected && issue.source === IssueSource.signal) {
+      const meta =
+        issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+          ? (issue.sourceMeta as Record<string, unknown>)
+          : null;
+      const groupChatId = typeof meta?.groupChatId === "string" ? meta.groupChatId : null;
+      const messageId =
+        typeof meta?.messageId === "string" || typeof meta?.messageId === "number"
+          ? meta.messageId
+          : null;
+      const senderName = typeof meta?.senderName === "string" ? meta.senderName : "Fuqaro";
+      if (groupChatId && messageId) {
+        await this.notify.sendSignalGroupResolution({
+          chatId: groupChatId,
+          replyToMessageId: messageId,
+          senderName,
+          organizationName: issue.category.orgName ?? issue.category.name,
+          resolution: resolutionText,
+          botUsername: "e_murojaat_bot",
+        });
+      }
+      if (issue.citizen?.telegramId) {
+        await this.notify.sendResolution({
+          chatId: issue.citizen.telegramId,
+          publicNo: updated.publicNo,
+          title: updated.title,
+          resolution: resolutionText,
+          rejected: false,
+        });
+      }
+    } else {
+      await this.notify.sendResolution({
+        chatId: this.replyChatId(issue),
+        publicNo: updated.publicNo,
+        title: updated.title,
+        resolution: resolutionText,
+        rejected: Boolean(dto.rejected),
+      });
+    }
 
     // ⚠️ FUQAROGA HAL BO'LGANI UCHUN QO'SHIMCHA BALL — faqat HAL
     // QILINGANDA (rad etilganda emas: `points.ts` "jazo emas" izohi).
@@ -574,6 +648,7 @@ export class IssuesService {
           id: true,
           publicNo: true,
           title: true,
+          source: true,
           citizenId: true,
           authorChatId: true,
           citizen: { select: { telegramId: true } },
@@ -697,10 +772,15 @@ export class IssuesService {
         id: true,
         publicNo: true,
         status: true,
+        source: true,
+        sourceMeta: true,
+        categoryId: true,
+        dueAt: true,
         assigneeId: true,
         mahallaId: true,
         authorChatId: true,
         citizenId: true,
+        category: { select: { name: true, orgName: true, slaHours: true } },
         // ⚠️ MOBIL MUROJAATDA `authorChatId` NULL: javob fuqaroning
         // SHAXSIY chatiga (`citizen.telegramId`) boradi. Manzilni bir
         // joydan o'qiymiz — `replyChatId` ikkisidan mavjudini tanlaydi.
@@ -728,9 +808,11 @@ export class IssuesService {
    * xabari — qo'shimcha qulaylik, yagona yetkazish yo'li emas.
    */
   private replyChatId(issue: {
+    source?: IssueSource;
     authorChatId: string | null;
     citizen: { telegramId: string | null } | null;
   }): string | null {
+    if (issue.source === IssueSource.signal) return null;
     return issue.authorChatId ?? issue.citizen?.telegramId ?? null;
   }
 

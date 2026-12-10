@@ -34,7 +34,9 @@ import {
 import { paginate, type Paginated } from "../../common/dto/pagination.dto";
 import { IssueSource, SignalSeverity, SignalStatus } from "@prisma/client";
 import { IssuesService } from "../issues/issues.service";
+import { env } from "../../config/env.config";
 import { SettingsService } from "../settings/settings.service";
+import { extractUzbekPhone, formatTashkentTime } from "./signal-enrichment.util";
 import { SignalAiService } from "./ai/signal-ai.service";
 import {
   DUPLICATE_WINDOW_HOURS,
@@ -361,7 +363,8 @@ export class SignalsService {
         offset += result.consumed.length;
         analyzed += result.consumed.length;
 
-        for (const signal of result.signals) {
+        const sourceByMsgId = new Map(candidateMessages.map((m) => [m.messageId, m]));
+      for (const signal of result.signals) {
           /**
            * ── 1. SHOVQIN FILTRI ────────────────────────────────────
            *
@@ -450,6 +453,17 @@ export class SignalsService {
           }
 
           try {
+            const sourceMsg = sourceByMsgId.get(signal.messageId);
+          const enriched = await this.buildAuthorThreadAndProfile({
+            chatId: signal.chatId,
+            messageId: signal.messageId,
+            senderTgId: sourceMsg?.senderTgId ?? signal.senderTgId,
+            senderName: sourceMsg?.senderName ?? signal.senderName,
+            senderUsername: sourceMsg?.senderUsername ?? null,
+            text: sourceMsg?.text ?? signal.summary,
+            replyToText: sourceMsg?.replyToText ?? null,
+            sentAt: sourceMsg?.sentAt ?? signal.sentAt,
+          });
             const row = await this.prisma.groupSignal.create({
               data: {
                 chatId: signal.chatId,
@@ -463,6 +477,9 @@ export class SignalsService {
                 categoryId: signal.categoryId,
                 senderTgId: signal.senderTgId,
                 senderName: signal.senderName,
+                senderUsername: enriched.senderUsername,
+                senderPhone: enriched.senderPhone,
+                originalText: enriched.originalText,
                 sentAt: signal.sentAt,
                 // Qamrov: AI nechta xabarni ko'rib shu xulosaga kelgan.
                 messageCount: result.consumed.length,
@@ -658,7 +675,11 @@ export class SignalsService {
           }
         : null,
 
+      senderTgId: signal.senderTgId,
       senderName: signal.senderName,
+      senderUsername: signal.senderUsername,
+      senderPhone: signal.senderPhone,
+      originalText: signal.originalText,
       sentAt: signal.sentAt,
       messageCount: signal.messageCount,
       model: signal.model,
@@ -667,6 +688,8 @@ export class SignalsService {
       group: {
         chatId: signal.group.chatId,
         title: signal.group.title,
+        username: signal.group.username,
+        isPrivate: !signal.group.username,
         mahalla: signal.group.mahalla,
       },
 
@@ -754,12 +777,22 @@ export class SignalsService {
     // ⚠️ MUAMMO VA SIGNAL BIR TRANZAKSIYADA: ikkisi orasida uzilish
     // bo'lsa, muammo yaratilib, signal `new` holida qolardi — va u
     // ikkinchi marta biriktirilib, IKKI muammo paydo bo'lardi.
+    let matchedCitizenId: string | null = null;
+    if (signal.senderTgId) {
+      const citizen = await this.prisma.citizen.findUnique({
+        where: { telegramId: signal.senderTgId },
+        select: { id: true },
+      });
+      matchedCitizenId = citizen?.id ?? null;
+    }
+
     const issue = await this.prisma.$transaction(async (tx) => {
       const created = await this.issues.createFromSignal(
         tx,
         {
           categoryId: dto.categoryId,
           mahallaId: signal.group.mahallaId,
+          citizenId: matchedCitizenId,
           title: dto.title?.trim() || this.deriveTitle(signal.summary),
           body: signal.summary,
           priority: dto.priority,
@@ -770,7 +803,14 @@ export class SignalsService {
             severity: signal.severity,
             groupTitle: signal.group.title,
             groupChatId: signal.group.chatId,
+            groupUsername: signal.group.username,
+            isPrivateGroup: !signal.group.username,
+            messageId: signal.messageId,
+            senderTgId: signal.senderTgId,
             senderName: signal.senderName,
+            senderUsername: signal.senderUsername,
+            senderPhone: signal.senderPhone,
+            originalText: signal.originalText ?? signal.summary,
             sentAt: signal.sentAt?.toISOString() ?? null,
             messageLink: link,
             model: signal.model,
@@ -867,6 +907,112 @@ export class SignalsService {
    * kamchilik emas: guruhda bo'lmagan odam xabarni ko'rmasligi
    * to'g'ri.
    */
+  private async fetchTelegramAuthorProfile(telegramId: string): Promise<{
+    username: string | null;
+    bioPhone: string | null;
+  }> {
+    if (!env.botToken) return { username: null, bioPhone: null };
+    try {
+      const url = `https://api.telegram.org/bot${env.botToken}/getChat?chat_id=${encodeURIComponent(telegramId)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+      if (!res.ok) return { username: null, bioPhone: null };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        result?: { username?: string; bio?: string };
+      };
+      if (!json.ok || !json.result) return { username: null, bioPhone: null };
+      return {
+        username: json.result.username?.trim() || null,
+        bioPhone: json.result.bio ? extractUzbekPhone(json.result.bio) : null,
+      };
+    } catch {
+      return { username: null, bioPhone: null };
+    }
+  }
+
+  private async buildAuthorThreadAndProfile(source: {
+    chatId: string;
+    messageId: string;
+    senderTgId: string | null;
+    senderName: string | null;
+    senderUsername: string | null;
+    text: string;
+    replyToText: string | null;
+    sentAt: Date;
+  }): Promise<{
+    senderTgId: string | null;
+    senderUsername: string | null;
+    senderPhone: string | null;
+    originalText: string;
+  }> {
+    const windowMs = 15 * 60_000;
+    const threadRows = source.senderTgId
+      ? await this.prisma.groupMessage.findMany({
+          where: {
+            chatId: source.chatId,
+            senderTgId: source.senderTgId,
+            sentAt: {
+              gte: new Date(source.sentAt.getTime() - windowMs),
+              lte: new Date(source.sentAt.getTime() + windowMs),
+            },
+          },
+          orderBy: [{ sentAt: "asc" }, { messageId: "asc" }],
+          select: {
+            messageId: true,
+            text: true,
+            senderUsername: true,
+            sentAt: true,
+          },
+        })
+      : [];
+
+    const body =
+      threadRows.length > 1
+        ? threadRows
+            .map((m) => `[${formatTashkentTime(m.sentAt)}] ${m.text.trim()}`)
+            .join("\n")
+        : source.text.trim();
+
+    const replyTrim = source.replyToText?.trim();
+    const replyAlreadyInThread =
+      Boolean(replyTrim) &&
+      threadRows.some((m) => m.text.trim() === replyTrim);
+
+    const originalText =
+      replyTrim && !replyAlreadyInThread
+        ? `\u21A9\uFE0F Javob berilgan xabar: ${replyTrim}\n\n${body}`
+        : body;
+
+    let senderUsername =
+      source.senderUsername ??
+      threadRows.find((m) => m.senderUsername)?.senderUsername ??
+      null;
+
+    let senderPhone = extractUzbekPhone(originalText);
+
+    if (source.senderTgId && (!senderPhone || !senderUsername)) {
+      const citizen = await this.prisma.citizen.findUnique({
+        where: { telegramId: source.senderTgId },
+        select: { phone: true, username: true },
+      });
+      if (citizen?.username && !senderUsername) senderUsername = citizen.username;
+      if (citizen?.phone && !senderPhone) senderPhone = citizen.phone;
+    }
+
+    if (source.senderTgId && (!senderPhone || !senderUsername)) {
+      const tg = await this.fetchTelegramAuthorProfile(source.senderTgId);
+      if (tg.username && !senderUsername) senderUsername = tg.username;
+      if (tg.bioPhone && !senderPhone) senderPhone = tg.bioPhone;
+    }
+
+    return {
+      senderTgId: source.senderTgId,
+      senderUsername,
+      senderPhone,
+      originalText,
+    };
+  }
+
   private buildMessageLink(
     group: { chatId: string; username: string | null },
     messageId: string | null,

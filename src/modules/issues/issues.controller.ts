@@ -37,7 +37,7 @@ import {
   ResolveIssueDto,
   SaveAssignmentRuleDto,
 } from "./dto/issues.dto";
-import { UpdateCategoryDto } from "./dto/issues.dto";
+import { UpdateCategoryDto, UpdateIssueTerritoryDto } from "./dto/issues.dto";
 
 @Controller("issues")
 export class IssuesController {
@@ -115,6 +115,16 @@ export class IssuesController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.issues.assign(id, dto, toScope(user));
+  }
+
+  @Patch(":id/territory")
+  @RequirePermissions("issues.assign")
+  updateTerritory(
+    @Param("id") id: string,
+    @Body() dto: UpdateIssueTerritoryDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.issues.updateTerritory(id, dto, toScope(user));
   }
 
   @Patch(":id/resolve")

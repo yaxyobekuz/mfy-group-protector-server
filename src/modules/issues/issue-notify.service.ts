@@ -58,7 +58,54 @@ export class IssueNotifyService {
     await this.send(input.chatId, text);
   }
 
-  /** Ommaviy izoh — muallifga. */
+  /** Signaldan olingan murojaat hal qilinganda guruhdagi asl xabarga reply yuboradi. */
+  async sendSignalGroupResolution(input: {
+    chatId: string;
+    replyToMessageId: number | string;
+    senderName: string;
+    organizationName: string;
+    resolution: string;
+    botUsername?: string;
+  }): Promise<void> {
+    if (!env.botToken || !input.chatId) return;
+    const msgId = Number(input.replyToMessageId);
+    if (!Number.isFinite(msgId) || msgId <= 0) return;
+
+    const botUser = (input.botUsername || "e_murojaat_bot").replace(/^@/, "");
+    const text = [
+      `<b>Hurmatli ${this.escapeHtml(input.senderName || "Fuqaro")}!</b>`,
+      `<b>Mas’ul tashkilot:</b> ${this.escapeHtml(input.organizationName || "Mas’ul tashkilot")}`,
+      "",
+      this.escapeHtml(input.resolution),
+      "",
+      `<blockquote>Rasmiy murojaat yuborish uchun botimizdan foydalaning: @${this.escapeHtml(botUser)}</blockquote>`,
+    ].join("\n");
+
+    try {
+      const response = await fetch(`${TELEGRAM_API}/bot${env.botToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: input.chatId,
+          text,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_parameters: {
+            message_id: msgId,
+            allow_sending_without_reply: false,
+          },
+        }),
+      });
+      if (!response.ok) {
+        const body = await response.text();
+        this.logger.warn(`Guruh reply xabari yuborilmadi (${response.status}): ${body}`);
+      }
+    } catch (error) {
+      this.logger.warn(`Guruh reply xabari yuborilmadi: ${(error as Error).message}`);
+    }
+  }
+
+  /** Ommaviy izoh – muallifga. */
   async sendComment(input: {
     chatId: string;
     publicNo: string;

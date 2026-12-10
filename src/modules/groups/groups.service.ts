@@ -42,6 +42,11 @@ import {
 
 import { PrismaService } from "../../prisma/prisma.service";
 import {
+  extractUzbekPhone,
+  formatTashkentTime,
+  isUsefulContinuation,
+} from "../signals/signal-enrichment.util";
+import {
   CHANNEL_TYPE,
   guardApplies,
   guardScopeWhere,
@@ -308,10 +313,20 @@ export class GroupsService {
 
     const group = await this.prisma.telegramGroup.findUnique({
       where: { chatId: dto.chatId },
-      select: { isOfficial: true },
+      select: { chatId: true, isOfficial: true },
     });
 
     if (!group?.isOfficial) return { skipped: "not-official" as const };
+
+    const sentAtDate = dto.sentAt ? new Date(dto.sentAt * 1000) : new Date();
+    const cleanText = text.slice(0, MAX_TEXT);
+    const cleanUsername = dto.senderUsername?.trim().replace(/^@/, "") || null;
+    const cleanReplyToMessageId = dto.replyToMessageId?.trim() || null;
+
+    const existing = await this.prisma.groupMessage.findUnique({
+      where: { chatId_messageId: { chatId: dto.chatId, messageId: dto.messageId } },
+      select: { id: true },
+    });
 
     // ⚠️ `upsert` + BO'SH `update`: bir xabar ikki marta kelsa (bot
     // qayta ishga tushdi, Telegram takrorladi) jim o'tkaziladi.
@@ -324,12 +339,50 @@ export class GroupsService {
         messageId: dto.messageId,
         senderTgId: dto.senderTgId ?? null,
         senderName: dto.senderName?.trim() || null,
-        text: text.slice(0, MAX_TEXT),
+        senderUsername: cleanUsername,
+        text: cleanText,
         replyToText: dto.replyToText?.trim().slice(0, MAX_TEXT) || null,
+        replyToMessageId: cleanReplyToMessageId,
         // ⚠️ Telegram `date` — SONIYADA, millisekundda emas.
-        sentAt: dto.sentAt ? new Date(dto.sentAt * 1000) : new Date(),
+        sentAt: sentAtDate,
       },
     });
+
+    if (!existing && dto.senderTgId && isUsefulContinuation(cleanText)) {
+      const windowStart = new Date(sentAtDate.getTime() - 15 * 60 * 1000);
+      const recentSignal = await this.prisma.groupSignal.findFirst({
+        where: {
+          chatId: dto.chatId,
+          senderTgId: dto.senderTgId,
+          sentAt: { gte: windowStart, lte: sentAtDate },
+          messageId: { not: dto.messageId },
+        },
+        orderBy: { sentAt: "desc" },
+        select: {
+          id: true,
+          originalText: true,
+          summary: true,
+          senderPhone: true,
+          senderUsername: true,
+        },
+      });
+      if (recentSignal) {
+        const base = (recentSignal.originalText ?? recentSignal.summary ?? "").trim();
+        const line = `[${formatTashkentTime(sentAtDate)}] ${cleanText}`;
+        const nextOriginal = base.includes(cleanText)
+          ? base
+          : `${base}\n${line}`.slice(0, MAX_TEXT);
+        const foundPhone = !recentSignal.senderPhone ? extractUzbekPhone(cleanText) : null;
+        await this.prisma.groupSignal.update({
+          where: { id: recentSignal.id },
+          data: {
+            originalText: nextOriginal,
+            ...(foundPhone ? { senderPhone: foundPhone } : {}),
+            ...(!recentSignal.senderUsername && cleanUsername ? { senderUsername: cleanUsername } : {}),
+          },
+        });
+      }
+    }
 
     return { id: message.id, queued: true as const };
   }

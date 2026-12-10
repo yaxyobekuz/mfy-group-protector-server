@@ -66,6 +66,7 @@ export class CaptureMessageDto {
   @IsString() @MaxLength(64) messageId!: string;
   @IsOptional() @IsString() @MaxLength(64) senderTgId?: string;
   @IsOptional() @IsString() @MaxLength(256) senderName?: string;
+  @IsOptional() @IsString() @MaxLength(64) senderUsername?: string;
 
   /**
    * ⚠️ CHEGARA 4096 — Telegram xabarining eng uzun uzunligi. Service
@@ -76,6 +77,7 @@ export class CaptureMessageDto {
   @IsString() @MaxLength(4096) text!: string;
 
   @IsOptional() @IsString() @MaxLength(4096) replyToText?: string;
+  @IsOptional() @IsString() @MaxLength(64) replyToMessageId?: string;
 
   /** Telegram `message.date` — SONIYADA. */
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) sentAt?: number;
