@@ -36,6 +36,7 @@ import { SECRET_CONTEXT, openSecret } from "../../common/secret-box";
 import { signRef, verifyRef } from "../../common/signed-ref";
 import { AppealTriageService } from "../issues/appeal-triage.service";
 import { AssignmentRulesService } from "../issues/assignment-rules.service";
+import { IssueNotifyService } from "../issues/issue-notify.service";
 import { IssuesService } from "../issues/issues.service";
 import { UploadsService } from "../uploads/uploads.service";
 import { URGENCY_HOURS, URGENCY_LABELS } from "./ai/mobile-ai.constants";
@@ -86,6 +87,7 @@ export class MobileService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly issues: IssuesService,
+    private readonly notify: IssueNotifyService,
     private readonly rules: AssignmentRulesService,
     private readonly triage: AppealTriageService,
     private readonly uploads: UploadsService,
@@ -1042,6 +1044,10 @@ export class MobileService {
         },
       })
       .catch(() => undefined);
+
+    if (auto?.assigneeId) {
+      void this.notify.notifyStaffAssigned(issue.id).catch(() => undefined);
+    }
 
     return {
       id: issue.id,

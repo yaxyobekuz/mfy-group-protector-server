@@ -3,6 +3,8 @@ import { JwtModule } from "@nestjs/jwt";
 
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
+import { BotStaffController } from "./bot-staff.controller";
+import { BotStaffService } from "./bot-staff.service";
 
 /**
  * ⚠️ `JwtModule.register({})` — SIR BU YERDA BERILMAYDI. Har
@@ -13,8 +15,8 @@ import { AuthService } from "./auth.service";
  */
 @Module({
   imports: [JwtModule.register({})],
-  controllers: [AuthController],
-  providers: [AuthService],
+  controllers: [AuthController, BotStaffController],
+  providers: [AuthService, BotStaffService],
   exports: [AuthService, JwtModule],
 })
 export class AuthModule {}

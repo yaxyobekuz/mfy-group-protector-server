@@ -35,6 +35,7 @@ import {
 } from "../../common/scope.util";
 import { paginate, type Paginated } from "../../common/dto/pagination.dto";
 import { IssueSource, Prisma, SignalSeverity, SignalStatus } from "@prisma/client";
+import { IssueNotifyService } from "../issues/issue-notify.service";
 import { IssuesService } from "../issues/issues.service";
 import { env } from "../../config/env.config";
 import { SettingsService } from "../settings/settings.service";
@@ -91,6 +92,7 @@ export class SignalsService {
     private readonly ai: SignalAiService,
     private readonly settings: SettingsService,
     private readonly issues: IssuesService,
+    private readonly notify: IssueNotifyService,
   ) {}
 
   // ═══════════════════════════════════════════════════════════════
@@ -922,6 +924,10 @@ export class SignalsService {
       `[AUDIT] signal.attached signalId=${id} issueId=${issue.id} actor=${scope.userId} role=${scope.role}`,
     );
 
+    if (issue.assigneeId && issue.assigneeId !== scope.userId) {
+      void this.notify.notifyStaffAssigned(issue.id, scope.userId).catch(() => undefined);
+    }
+
     return { signalId: id, issueId: issue.id, publicNo: issue.publicNo };
   }
 
@@ -933,7 +939,10 @@ export class SignalsService {
 
     const signal = await this.prisma.groupSignal.findUnique({
       where: { id },
-      include: { group: { select: { mahalla: { select: { districtId: true } } } } },
+      include: {
+        group: { select: { mahalla: { select: { districtId: true } } } },
+        category: { select: { name: true } },
+      },
     });
     if (!signal) throw new NotFoundException("Signal topilmadi");
 
@@ -972,6 +981,18 @@ export class SignalsService {
       this.logger.log(
         `[AUDIT] signal.dismiss_requested signalId=${id} actor=${scope.userId} role=${scope.role}`,
       );
+
+      void this.notify
+        .notifyDistrictOperatorsApproval({
+          districtId: signal.group.mahalla?.districtId ?? scope.districtId,
+          kind: "signal",
+          requesterUserId: scope.userId,
+          directionName: signal.category?.name ?? null,
+          reason,
+          itemLabel: signal.summary,
+        })
+        .catch(() => undefined);
+
       return { id, status: SignalStatus.dismiss_pending };
     }
 
@@ -1074,6 +1095,17 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.dismiss_returned signalId=${id} actor=${scope.userId} requestedBy=${signal.dismissRequestedBy ?? "none"}`,
     );
+
+    void this.notify
+      .notifyStaffReturned({
+        requesterUserId: signal.dismissRequestedBy,
+        kind: "signal",
+        label: signal.summary,
+        note: cleanNote,
+        linkPath: "/signals?status=new",
+      })
+      .catch(() => undefined);
+
     return { id, status: SignalStatus.new };
   }
 

@@ -136,7 +136,7 @@ export class IssuesService {
           ? { assigneeId: auto.assigneeId, dueAt: auto.dueAt, dueSource: "rule" }
           : {}),
       },
-      select: { id: true, publicNo: true },
+      select: { id: true, publicNo: true, assigneeId: true },
     });
   }
 
@@ -193,10 +193,14 @@ export class IssuesService {
         assigneeId: dto.assigneeId ?? auto?.assigneeId ?? null,
         sourceMeta: { channel: "panel" },
       },
-      select: { id: true, publicNo: true },
+      select: { id: true, publicNo: true, assigneeId: true },
     });
 
-    return issue;
+    if (issue.assigneeId && issue.assigneeId !== scope.userId) {
+      void this.notify.notifyStaffAssigned(issue.id, scope.userId).catch(() => undefined);
+    }
+
+    return { id: issue.id, publicNo: issue.publicNo };
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -498,6 +502,14 @@ export class IssuesService {
       select: { id: true, assigneeId: true, status: true, dueAt: true },
     });
 
+    if (
+      updated.assigneeId &&
+      updated.assigneeId !== issue.assigneeId &&
+      updated.assigneeId !== scope.userId
+    ) {
+      void this.notify.notifyStaffAssigned(updated.id, scope.userId).catch(() => undefined);
+    }
+
     return updated;
   }
 
@@ -535,6 +547,14 @@ export class IssuesService {
           : {}),
       },
     });
+
+    if (
+      auto?.assigneeId &&
+      auto.assigneeId !== issue.assigneeId &&
+      auto.assigneeId !== scope.userId
+    ) {
+      void this.notify.notifyStaffAssigned(id, scope.userId).catch(() => undefined);
+    }
 
     return this.findOne(id, scope);
   }
@@ -596,6 +616,17 @@ export class IssuesService {
         this.logger.log(
           `[AUDIT] issue.reject_requested issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId} role=${scope.role}`,
         );
+
+        void this.notify
+          .notifyDistrictOperatorsApproval({
+            districtId: issue.mahalla?.districtId ?? scope.districtId,
+            kind: "issue",
+            requesterUserId: scope.userId,
+            directionName: issue.category?.name ?? null,
+            reason: resolutionText,
+            itemLabel: `${issue.publicNo} — ${issue.title}`,
+          })
+          .catch(() => undefined);
 
         return {
           id: issue.id,
@@ -791,6 +822,16 @@ export class IssuesService {
     this.logger.log(
       `[AUDIT] issue.reject_returned issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId} requestedBy=${issue.rejectRequestedBy ?? "none"}`,
     );
+
+    void this.notify
+      .notifyStaffReturned({
+        requesterUserId: issue.rejectRequestedBy,
+        kind: "issue",
+        label: `${issue.publicNo} — ${issue.title}`,
+        note: cleanNote,
+        linkPath: `/issues/${encodeURIComponent(issue.id)}`,
+      })
+      .catch(() => undefined);
 
     return {
       id: issue.id,

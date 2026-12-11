@@ -1,35 +1,36 @@
-/**
- * MUALLIFGA XABAR — muammo javobi botga qaytadi.
- *
- * ⚠️ SERVER TELEGRAM'GA TO'G'RIDAN-TO'G'RI MUROJAAT QILADI, bot
- * orqali emas. Sabab: bot `polling` bilan ishlaydi va unga
- * "shu xabarni yubor" deb buyruq berish uchun unda HTTP server
- * ko'tarish kerak bo'lardi — ya'ni ikkinchi API. Telegram'ning
- * `sendMessage` metodi esa oddiy HTTP so'rov va uni ikki tomon ham
- * chaqira oladi.
- *
- * ⚠️ XATO YUQORIGA CHIQMAYDI. "Muammo yopildi, lekin xabar
- * yuborilmadi" holati "muammo umuman yopilmadi" dan YAXSHI: javob
- * panelda ko'rinib turadi va kerak bo'lsa qo'lda aytiladi. Shuning
- * uchun har metod `catch` bilan tugaydi.
- *
- * ⚠️ `parse_mode: "HTML"` — shuning uchun `escapeHtml` MAJBURIY.
- * Aholi yozgan matnda `<` yoki `&` bo'lsa (masalan "narx < 100000"),
- * Telegram butun xabarni RAD ETADI (400) va javob hech qachon
- * yetib bormasdi.
- */
-
 import { Injectable, Logger } from "@nestjs/common";
-
 import { env } from "../../config/env.config";
+import { PrismaService } from "../../prisma/prisma.service";
 
 const TELEGRAM_API = "https://api.telegram.org";
+const ADMIN_URL = "https://admin.e-murojaat.org";
+const RETRY_DELAYS_MS = [1000, 2500];
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const formatTashkentDateTime = (date: Date): string =>
+  new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Asia/Tashkent",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+
+const truncateText = (text: string, max: number): string => {
+  const clean = text.trim();
+  if (clean.length <= max) return clean;
+  return clean.slice(0, max - 3).trimEnd() + "...";
+};
 
 @Injectable()
 export class IssueNotifyService {
   private readonly logger = new Logger(IssueNotifyService.name);
 
-  /** Muammo yopildi — muallifga javob. */
+  constructor(private readonly prisma: PrismaService) {}
+
   async sendResolution(input: {
     chatId: string | null;
     publicNo: string;
@@ -37,8 +38,6 @@ export class IssueNotifyService {
     resolution: string;
     rejected: boolean;
   }): Promise<void> {
-    // ⚠️ `chatId` BO'SH — NORMAL HOL: signaldan kelgan muammoda u
-    // ataylab to'ldirilmaydi (javob MFY guruhiga ketmasligi kerak).
     if (!input.chatId) return;
 
     const heading = input.rejected
@@ -58,11 +57,10 @@ export class IssueNotifyService {
     await this.send(input.chatId, text);
   }
 
-  /** Signaldan olingan murojaat hal qilinganda guruhdagi asl xabarga reply yuboradi. */
   async sendSignalGroupResolution(input: {
     chatId: string;
-    replyToMessageId: number | string;
-    senderName: string;
+    replyToMessageId: string | number;
+    senderName: string | null;
     organizationName: string;
     resolution: string;
     botUsername?: string;
@@ -81,31 +79,21 @@ export class IssueNotifyService {
       `<blockquote>Rasmiy murojaat yuborish uchun botimizdan foydalaning: @${this.escapeHtml(botUser)}</blockquote>`,
     ].join("\n");
 
-    try {
-      const response = await fetch(`${TELEGRAM_API}/bot${env.botToken}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: input.chatId,
-          text,
-          parse_mode: "HTML",
-          link_preview_options: { is_disabled: true },
-          reply_parameters: {
-            message_id: msgId,
-            allow_sending_without_reply: false,
-          },
-        }),
-      });
-      if (!response.ok) {
-        const body = await response.text();
-        this.logger.warn(`Guruh reply xabari yuborilmadi (${response.status}): ${body}`);
-      }
-    } catch (error) {
-      this.logger.warn(`Guruh reply xabari yuborilmadi: ${(error as Error).message}`);
-    }
+    await this.sendPayload(
+      {
+        chat_id: input.chatId,
+        text,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        reply_parameters: {
+          message_id: msgId,
+          allow_sending_without_reply: false,
+        },
+      },
+      "Guruh reply xabari yuborilmadi",
+    );
   }
 
-  /** Ommaviy izoh – muallifga. */
   async sendComment(input: {
     chatId: string;
     publicNo: string;
@@ -120,13 +108,6 @@ export class IssueNotifyService {
     await this.send(input.chatId, text);
   }
 
-  /**
-   * YUQORI JIDDIYLIKDAGI SIGNAL — mas'ul chatlarga.
-   *
-   * ⚠️ BU SIGNAL, MUAMMO EMAS: xabar matni ham shuni aytadi
-   * ("tekshirib ko'rish kerak"), aks holda mas'ul odam uni rasmiy
-   * murojaat deb qabul qilib, panelga kirmay javob berib qo'yardi.
-   */
   async sendSignalAlert(input: {
     chatIds: string[];
     groupTitle: string;
@@ -149,59 +130,287 @@ export class IssueNotifyService {
     lines.push("", this.escapeHtml(input.summary));
 
     if (input.messageLink) {
-      lines.push("", `<a href="${input.messageLink}">Xabarni ochish</a>`);
+      lines.push("", `<a href="${this.escapeHtml(input.messageLink)}">Xabarga o'tish</a>`);
     }
 
     lines.push("", "<i>Bu — AI taxmini. Panelda ko'rib chiqing.</i>");
 
     const text = lines.join("\n");
 
-    // ⚠️ KETMA-KET YUBORILADI, parallel emas: Telegram bitta botdan
-    // sekundda ~30 xabarni o'tkazadi va parallel yuborish 429
-    // (Too Many Requests) berardi.
     for (const chatId of input.chatIds) {
       await this.send(chatId, text);
     }
   }
 
-  // ───────────────────────────────────────────────────────────────
-
-  private async send(chatId: string, text: string): Promise<void> {
-    // ⚠️ TOKEN YO'Q BO'LSA JIM O'TKAZILADI: bu majburiy emas
-    // (`env.config.ts`) va uning yo'qligi tizimni to'xtatmasligi
-    // kerak.
-    if (!env.botToken) return;
-
+  async notifyStaffAssigned(
+    issueId: string,
+    actorUserId?: string | null,
+  ): Promise<void> {
     try {
-      const response = await fetch(`${TELEGRAM_API}/bot${env.botToken}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text,
-          parse_mode: "HTML",
-          // Havola oldi-ko'rinishi xabarni ikki barobar
-          // uzaytirardi.
-          link_preview_options: { is_disabled: true },
-        }),
+      const issue = await this.prisma.issue.findUnique({
+        where: { id: issueId },
+        select: {
+          id: true,
+          publicNo: true,
+          title: true,
+          body: true,
+          dueAt: true,
+          sourceMeta: true,
+          category: { select: { name: true, orgName: true } },
+          mahalla: {
+            select: {
+              name: true,
+              district: { select: { name: true } },
+            },
+          },
+          citizen: { select: { phone: true } },
+          assignee: {
+            select: {
+              id: true,
+              telegramId: true,
+              isActive: true,
+              isArchived: true,
+            },
+          },
+        },
       });
 
-      if (!response.ok) {
-        const body = await response.text();
-        this.logger.warn(`Telegram xabari yuborilmadi (${response.status}): ${body}`);
+      if (
+        !issue ||
+        !issue.assignee ||
+        !issue.assignee.telegramId ||
+        !issue.assignee.isActive ||
+        issue.assignee.isArchived
+      ) {
+        return;
       }
+
+      if (actorUserId && issue.assignee.id === actorUserId) {
+        return;
+      }
+
+      const hudud =
+        [issue.mahalla?.district?.name, issue.mahalla?.name]
+          .filter(Boolean)
+          .join(" · ") || "Belgilanmagan";
+      const yonalish = issue.category?.name ?? "Noma'lum";
+
+      const meta =
+        issue.sourceMeta &&
+        typeof issue.sourceMeta === "object" &&
+        !Array.isArray(issue.sourceMeta)
+          ? (issue.sourceMeta as Record<string, unknown>)
+          : null;
+      const metaPhone =
+        typeof meta?.senderPhone === "string" && meta.senderPhone.trim()
+          ? meta.senderPhone.trim()
+          : null;
+      const phone = issue.citizen?.phone?.trim() || metaPhone;
+
+      const lines = [
+        `🔔 <b>Yangi murojaat biriktirildi (${this.escapeHtml(issue.publicNo)})</b>`,
+        "",
+        `<b>Hudud:</b> ${this.escapeHtml(hudud)}`,
+        `<b>Yo'nalish:</b> ${this.escapeHtml(yonalish)}`,
+      ];
+
+      if (issue.dueAt) {
+        lines.push(`<b>Muddat:</b> ${this.escapeHtml(formatTashkentDateTime(issue.dueAt))}`);
+      }
+
+      if (phone) {
+        lines.push(`<b>Telefon:</b> ${this.escapeHtml(phone)}`);
+      }
+
+      const snippet = truncateText(issue.body || issue.title || "", 350);
+      if (snippet) {
+        lines.push("", this.escapeHtml(snippet));
+      }
+
+      lines.push(
+        "",
+        `<a href="${ADMIN_URL}/issues/${encodeURIComponent(issue.id)}">Admin panelda ochish</a>`,
+      );
+
+      await this.send(issue.assignee.telegramId, lines.join("\n"));
     } catch (error) {
-      // ⚠️ XATO YUQORIGA CHIQMAYDI — fayl boshidagi izoh.
-      this.logger.warn(`Telegram xabari yuborilmadi: ${(error as Error).message}`);
+      this.logger.warn(
+        `notifyStaffAssigned xatosi (issueId=${issueId}): ${(error as Error).message}`,
+      );
     }
   }
 
-  /**
-   * ⚠️ MAJBURIY: `parse_mode: "HTML"` bilan yuborilgan xabarda
-   * `<`, `>`, `&` belgilari teg sifatida o'qiladi. Aholi yozgan
-   * matnda ular bo'lishi oddiy hol ("narx < 100000", "AKFA & Co")
-   * va o'shanda Telegram butun xabarni RAD ETADI (400).
-   */
+  async notifyStaffReturned(input: {
+    requesterUserId: string | null | undefined;
+    kind: "signal" | "issue";
+    label: string;
+    note: string;
+    linkPath: string;
+  }): Promise<void> {
+    try {
+      if (!input.requesterUserId) return;
+
+      const user = await this.prisma.user.findUnique({
+        where: { id: input.requesterUserId },
+        select: { telegramId: true, isActive: true, isArchived: true },
+      });
+
+      if (!user || !user.telegramId || !user.isActive || user.isArchived) {
+        return;
+      }
+
+      const typeLabel =
+        input.kind === "signal"
+          ? "Signal (Muammo emas)"
+          : "Murojaat (Rad etish)";
+
+      const lines = [
+        "↩️ <b>So'rovingiz qaytarildi</b>",
+        "",
+        `<b>Turi:</b> ${this.escapeHtml(typeLabel)}`,
+        `<b>Ob'yekt:</b> ${this.escapeHtml(truncateText(input.label, 140))}`,
+        `<b>Operator izohi:</b> ${this.escapeHtml(truncateText(input.note, 300))}`,
+        "",
+        `<a href="${ADMIN_URL}${input.linkPath}">Admin panelda ochish</a>`,
+      ];
+
+      await this.send(user.telegramId, lines.join("\n"));
+    } catch (error) {
+      this.logger.warn(
+        `notifyStaffReturned xatosi: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  async notifyDistrictOperatorsApproval(input: {
+    districtId: string | null | undefined;
+    kind: "signal" | "issue";
+    requesterUserId: string;
+    directionName: string | null;
+    reason: string;
+    itemLabel?: string;
+  }): Promise<void> {
+    try {
+      if (!input.districtId) return;
+
+      const [requester, operators] = await Promise.all([
+        this.prisma.user.findUnique({
+          where: { id: input.requesterUserId },
+          select: { firstName: true, lastName: true, username: true },
+        }),
+        this.prisma.user.findMany({
+          where: {
+            role: "operator",
+            scopeKind: "district",
+            districtId: input.districtId,
+            isActive: true,
+            isArchived: false,
+            telegramId: { not: null },
+          },
+          select: { id: true, telegramId: true },
+        }),
+      ]);
+
+      if (operators.length === 0) return;
+
+      const kindLabel =
+        input.kind === "signal"
+          ? "Signal — Muammo emas"
+          : "Murojaat — Rad etish";
+      const requesterName =
+        [requester?.firstName, requester?.lastName].filter(Boolean).join(" ") ||
+        requester?.username ||
+        "Xodim";
+      const link =
+        input.kind === "issue"
+          ? `${ADMIN_URL}/approvals?tab=issues`
+          : `${ADMIN_URL}/approvals`;
+
+      const lines = [
+        "⏳ <b>Tasdiqlash kutilmoqda</b>",
+        "",
+        `<b>Turi:</b> ${this.escapeHtml(kindLabel)}`,
+        `<b>So'rovchi:</b> ${this.escapeHtml(requesterName)}`,
+        `<b>Yo'nalish:</b> ${this.escapeHtml(input.directionName ?? "Noma'lum")}`,
+      ];
+
+      if (input.itemLabel) {
+        lines.push(`<b>Ob'yekt:</b> ${this.escapeHtml(truncateText(input.itemLabel, 120))}`);
+      }
+
+      lines.push(
+        `<b>Sabab:</b> ${this.escapeHtml(truncateText(input.reason, 300))}`,
+        "",
+        `<a href="${link}">Tasdiqlash sahifasini ochish</a>`,
+      );
+
+      const text = lines.join("\n");
+      for (const op of operators) {
+        if (!op.telegramId || op.id === input.requesterUserId) continue;
+        await this.send(op.telegramId, text);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `notifyDistrictOperatorsApproval xatosi: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  private async send(chatId: string, text: string): Promise<void> {
+    await this.sendPayload(
+      {
+        chat_id: chatId,
+        text,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+      },
+      "Telegram xabari yuborilmadi",
+    );
+  }
+
+  private async sendPayload(
+    payload: Record<string, unknown>,
+    errorLabel: string,
+  ): Promise<void> {
+    if (!env.botToken) return;
+
+    const maxAttempts = RETRY_DELAYS_MS.length + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const response = await fetch(`${TELEGRAM_API}/bot${env.botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(10_000),
+        });
+
+        if (response.ok) return;
+
+        const body = await response.text().catch(() => "");
+        if (response.status >= 500 && attempt < RETRY_DELAYS_MS.length) {
+          this.logger.warn(
+            `${errorLabel} (${response.status}), qayta urinilmoqda (${attempt + 1}/${RETRY_DELAYS_MS.length}): ${body}`,
+          );
+          await sleep(RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+
+        this.logger.warn(`${errorLabel} (${response.status}): ${body}`);
+        return;
+      } catch (error) {
+        if (attempt < RETRY_DELAYS_MS.length) {
+          this.logger.warn(
+            `${errorLabel} (tarmoq xatosi), qayta urinilmoqda (${attempt + 1}/${RETRY_DELAYS_MS.length}): ${(error as Error).message}`,
+          );
+          await sleep(RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        this.logger.warn(`${errorLabel}: ${(error as Error).message}`);
+        return;
+      }
+    }
+  }
+
   private escapeHtml(value: string): string {
     return value
       .replace(/&/g, "&amp;")
