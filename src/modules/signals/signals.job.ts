@@ -104,6 +104,17 @@ export class SignalsJob implements OnModuleInit {
     await this.syncRunning;
   }
 
+  @Cron("15 * * * *", { timeZone: "Asia/Tashkent" })
+  async expireStaleOutageTick(): Promise<void> {
+    try {
+      await this.signals.expireStaleOutageSignals(48);
+    } catch (error) {
+      this.logger.warn(
+        `Eski kommunal uzilish signallarini tozalashda xato: ${(error as Error).message}`,
+      );
+    }
+  }
+
   @Cron(CronExpression.EVERY_MINUTE, { timeZone: "Asia/Tashkent" })
   async tick(): Promise<void> {
     const config = await this.settings.get().catch(() => null);

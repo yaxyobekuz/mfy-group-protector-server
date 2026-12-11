@@ -873,6 +873,7 @@ export class SignalsService {
           body: signal.summary,
           priority: dto.priority,
           authorId: scope.userId,
+          occurredAt: signal.sentAt ?? signal.createdAt,
           sourceMeta: {
             signalId: signal.id,
             kind: signal.kind,
@@ -1353,5 +1354,46 @@ export class SignalsService {
     }
 
     return { checked, deleted, markedAttached, rateLimited };
+  }
+
+  async expireStaleOutageSignals(maxAgeHours = 48): Promise<number> {
+    const cutoff = new Date(Date.now() - maxAgeHours * 3_600_000);
+    const cats = await this.prisma.issueCategory.findMany({
+      where: {
+        OR: [
+          {
+            id: {
+              in: [
+                "cmwdi6xln0009nqofidckpiuy",
+                "cmwdi6xlp000bnqofqw4ysp7l",
+                "cmwdi6xlq000dnqof3ggmccpg",
+              ],
+            },
+          },
+          { icon: { in: ["power", "gas", "water"] } },
+        ],
+      },
+      select: { id: true },
+    });
+    const catIds = cats.map((c) => c.id);
+    if (catIds.length === 0) return 0;
+
+    const deleted = await this.prisma.groupSignal.deleteMany({
+      where: {
+        status: SignalStatus.new,
+        issueId: null,
+        categoryId: { in: catIds },
+        OR: [
+          { sentAt: { lt: cutoff } },
+          { sentAt: null, createdAt: { lt: cutoff } },
+        ],
+      },
+    });
+    if (deleted.count > 0) {
+      this.logger.log(
+        `Eski kommunal uzilish signallari (> ${maxAgeHours} soat) avtomatik o'chirildi: ${deleted.count}`,
+      );
+    }
+    return deleted.count;
   }
 }

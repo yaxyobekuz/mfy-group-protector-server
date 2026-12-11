@@ -144,6 +144,16 @@ export interface CoverageRow {
  * aylantirardi — sahifaning ishi esa "qaysi tumanga odam yuborish
  * kerak" degan savolga javob berish.
  */
+export interface CoverageChatDetail {
+  chatId: string;
+  title: string;
+  status: string;
+  canDeleteMessages: boolean;
+  guardEnabled: boolean;
+  memberCount: number | null;
+  isChannel: boolean;
+}
+
 export interface MahallaCoverageRow {
   districtId: string;
   districtName: string;
@@ -160,6 +170,7 @@ export interface MahallaCoverageRow {
    * chiqarib yuborilganmi". Nom ko'rinsa, javob o'sha yerda.
    */
   chats: string[];
+  chatDetails: CoverageChatDetail[];
 
   /**
    * QALQON HOLATI — faqat guruhga tegishli.
@@ -261,7 +272,10 @@ export class ReportsCoverageService {
           // ⚠️ `type` KERAK: qalqon ustunlari faqat guruhlarga
           // tegishli (fayl boshidagi doktrina).
           type: true,
+          chatId: true,
           canDeleteMessages: true,
+          guardEnabled: true,
+          memberCount: true,
           // ⚠️ `title` MFY KESIMI UCHUN — "bot yo'q" qatorida
           // guruh umuman bor-yo'qligini ko'rsatadi.
           title: true,
@@ -286,6 +300,7 @@ export class ReportsCoverageService {
         canDelete: boolean;
         /** MFY ga biriktirilgan chatlar nomi — MFY kesimi uchun. */
         chats: string[];
+        chatDetails: CoverageChatDetail[];
         /**
          * ⚠️ MFY DA QALQON TEGISHLI BO'LGAN CHAT BORMI (ya'ni
          * kanal emas, guruh). Yo'q bo'lsa, `notAdmin` va
@@ -335,6 +350,18 @@ export class ReportsCoverageService {
          * javob aynan shu ustunda ko'rinadi.
          */
         chats: [...(current?.chats ?? []), group.title],
+        chatDetails: [
+          ...(current?.chatDetails ?? []),
+          {
+            chatId: group.chatId,
+            title: group.title,
+            status: group.status,
+            canDeleteMessages: group.canDeleteMessages,
+            guardEnabled: group.guardEnabled,
+            memberCount: group.memberCount ?? null,
+            isChannel: !guardApplies(group.type),
+          },
+        ],
       });
     }
 
@@ -483,6 +510,7 @@ export class ReportsCoverageService {
             mahallaName: mahalla.name,
             connected,
             chats: state?.chats ?? [],
+            chatDetails: state?.chatDetails ?? [],
             guard,
           };
         }),

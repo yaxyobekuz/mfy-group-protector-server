@@ -92,6 +92,7 @@ export class IssuesService {
       priority?: IssuePriority;
       authorId: string;
       citizenId?: string | null;
+      occurredAt?: Date | null;
       sourceMeta: Prisma.InputJsonValue;
     },
   ) {
@@ -129,6 +130,7 @@ export class IssuesService {
         priority: input.priority,
         authorId: input.authorId,
         ...(input.citizenId ? { citizenId: input.citizenId } : {}),
+        ...(input.occurredAt ? { occurredAt: input.occurredAt } : {}),
         sourceMeta: input.sourceMeta,
         ...(auto
           ? { assigneeId: auto.assigneeId, dueAt: auto.dueAt, dueSource: "rule" }
@@ -298,6 +300,7 @@ export class IssuesService {
       id: issue.id,
       publicNo: issue.publicNo,
       title: issue.title,
+      body: issue.body,
       status: issue.status,
       priority: issue.priority,
       source: issue.source,
@@ -326,6 +329,8 @@ export class IssuesService {
       rejectRequestReason: issue.rejectRequestReason,
       rejectRequestedAt: issue.rejectRequestedAt,
       rejectRequestedBy: issue.rejectRequestedUser,
+      occurredAt: issue.occurredAt,
+      sourceMeta: issue.sourceMeta,
       createdAt: issue.createdAt,
       resolvedAt: issue.reviewedAt,
     }));

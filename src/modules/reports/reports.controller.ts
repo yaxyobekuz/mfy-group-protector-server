@@ -13,6 +13,7 @@ import { ReportsExportService } from "./reports-export.service";
 import { ReportsCoverageService } from "./reports-coverage.service";
 import { ReportsSvodService } from "./reports-svod.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
+import { ReportsRatingsService } from "./reports-ratings.service";
 import { DailyQuery, ReportQuery, SvodQuery } from "./dto/reports.dto";
 
 @Controller("reports")
@@ -23,7 +24,20 @@ export class ReportsController {
     private readonly coverage: ReportsCoverageService,
     private readonly svodService: ReportsSvodService,
     private readonly breakdownService: ReportsBreakdownService,
+    private readonly ratingsService: ReportsRatingsService,
   ) {}
+
+  @Get("ratings")
+  ratings(@CurrentUser() user: RequestUser, @Query() query: ReportQuery) {
+    const allowed =
+      user.role === "owner" ||
+      user.permissions.includes("reports.view") ||
+      user.permissions.includes("citizens.view");
+    if (!allowed) {
+      throw new ForbiddenException("Ruxsat yetarli emas");
+    }
+    return this.ratingsService.ratings(toScope(user), query);
+  }
 
   @Get("direction-breakdown")
   directionBreakdown(@CurrentUser() user: RequestUser, @Query() query: ReportQuery) {
@@ -138,6 +152,14 @@ export class ReportsController {
   @RequirePermissions("reports.view")
   coverageMahallas(@CurrentUser() user: RequestUser) {
     return this.coverage.mahallaCoverage(toScope(user));
+  }
+
+  @Get("coverage/unassigned")
+  @RequirePermissions("reports.view")
+  coverageUnassigned(@CurrentUser() user: RequestUser) {
+    const scope = toScope(user);
+    if (scope.scopeKind === "district") return [];
+    return this.coverage.unassignedGroups();
   }
 
   /**
