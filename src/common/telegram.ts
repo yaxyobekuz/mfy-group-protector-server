@@ -321,3 +321,38 @@ export const checkTelegramMessageExists = async (
   const result = await probeTelegramMessageExists(chatId, messageId);
   return result.status;
 };
+
+export const leaveTelegramChat = async (
+  botToken: string | undefined,
+  chatId: string,
+): Promise<{ left: boolean; note?: string }> => {
+  if (!botToken) {
+    return { left: false, note: "BOT_TOKEN sozlanmagan" };
+  }
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${botToken}/leaveChat`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId }),
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    const data = (await res.json().catch(() => null)) as
+      | { ok?: boolean; description?: string }
+      | null;
+    if (res.ok && data?.ok) {
+      return { left: true };
+    }
+    return {
+      left: false,
+      note: data?.description || `HTTP ${res.status}`,
+    };
+  } catch (err) {
+    return {
+      left: false,
+      note: err instanceof Error ? err.message : "Telegram so'rovi muvaffaqiyatsiz",
+    };
+  }
+};

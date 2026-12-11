@@ -390,6 +390,12 @@ export class IssuesService {
 
   async getStats(scope: ScopeContext, query: Partial<ListIssuesQuery> = {}) {
     const where = this.buildWhere(scope, query);
+    const {
+      status: _status,
+      rejectPending: _rejectPending,
+      ...queryWithoutStatus
+    } = query;
+    const whereWithoutStatus = this.buildWhere(scope, queryWithoutStatus);
 
     const [byStatus, overdue, unmapped, rejectPending] = await Promise.all([
       this.prisma.issue.groupBy({
@@ -407,7 +413,10 @@ export class IssuesService {
       }),
       this.prisma.issue.count({
         where: {
-          AND: [where, { rejectPending: true, status: { notIn: CLOSED_STATUSES } }],
+          AND: [
+            whereWithoutStatus,
+            { rejectPending: true, status: { notIn: CLOSED_STATUSES } },
+          ],
         },
       }),
     ]);

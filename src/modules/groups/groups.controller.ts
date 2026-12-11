@@ -13,6 +13,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -136,5 +137,13 @@ export class GroupsController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.groups.assignMahalla(chatId, dto, toScope(user));
+  }
+
+  @Delete(":chatId")
+  deleteGroup(
+    @Param("chatId") chatId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.groups.deleteGroup(chatId, user);
   }
 }

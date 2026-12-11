@@ -34,7 +34,8 @@
  */
 
 import {
-  BadRequestException,
+  ForbiddenException,
+BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
@@ -54,6 +55,7 @@ import {
   WATCHED_CHAT_TYPES,
 } from "../../common/chat-type";
 import { groupListWhere } from "../../common/group-filter.util";
+import { leaveTelegramChat } from "../../common/telegram";
 import {
   canTouchDistrict,
   canTouchGroup,
@@ -820,6 +822,46 @@ export class GroupsService {
       /** ⚠️ KANAL OBUNACHILARI BILAN QO'SHILMAYDI (yuqoridagi izoh). */
       groupMembers: groupMembers._sum.memberCount ?? 0,
       channelMembers: channelMembers._sum.memberCount ?? 0,
+    };
+  }
+
+  async deleteGroup(
+    chatId: string,
+    actor: { id: string; username: string; role: string },
+  ) {
+    const canDelete =
+      actor.role === "owner" ||
+      actor.role === "admin" ||
+      actor.username === "x_user";
+    if (!canDelete) {
+      throw new ForbiddenException("Guruhni o'chirish huquqi yo'q");
+    }
+
+    const group = await this.prisma.telegramGroup.findUnique({
+      where: { chatId },
+      select: { chatId: true, title: true, mahallaId: true },
+    });
+    if (!group) {
+      throw new NotFoundException("Guruh topilmadi");
+    }
+
+    const botToken = process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN;
+    const res = await leaveTelegramChat(botToken, group.chatId);
+
+    await this.prisma.telegramGroup.delete({
+      where: { chatId: group.chatId },
+    });
+
+    this.logger.log(
+      `[AUDIT] group.delete chatId=${group.chatId} title=${JSON.stringify(group.title)} mahallaId=${group.mahallaId ?? "null"} by=${actor.username}(${actor.id}) leftTelegram=${res.left} telegramNote=${res.note ?? ""}`,
+    );
+
+    return {
+      deleted: true,
+      chatId: group.chatId,
+      title: group.title,
+      leftTelegram: res.left,
+      telegramNote: res.note,
     };
   }
 }
