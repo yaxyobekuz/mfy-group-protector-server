@@ -435,7 +435,7 @@ export class ReportsCoverageService {
         ? Math.round((totals.covered / totals.mahallaTotal) * 1000) / 10
         : null;
 
-    return { districts: rows, unassignedGroups, totals };
+    return { districts: rows, unassignedGroups: isProvinceWide(scope) ? unassignedGroups : 0, totals };
   }
 
   /**

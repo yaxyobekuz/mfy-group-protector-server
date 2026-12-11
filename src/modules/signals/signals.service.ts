@@ -627,7 +627,7 @@ export class SignalsService {
       }
     }
     if (query.to) {
-      const rawTo = /^d{4}-d{2}-d{2}$/.test(query.to)
+      const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(query.to)
         ? `${query.to}T23:59:59.999Z`
         : query.to;
       const toDate = new Date(rawTo);

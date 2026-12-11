@@ -25,6 +25,8 @@
  */
 
 import {
+  BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -58,19 +60,28 @@ export interface TokenPair {
   refreshToken: string;
 }
 
-export interface AuthResult extends TokenPair {
-  user: {
+export interface AuthUserProfile {
+  id: string;
+  username: string;
+  firstName: string;
+  lastName: string;
+  phone: string | null;
+  telegramId: string | null;
+  role: string;
+  scopeKind: string;
+  districtId: string | null;
+  districtName: string | null;
+  permissions: string[];
+  assignedCategoryIds: string[];
+  assignedCategories: Array<{
     id: string;
-    username: string;
-    firstName: string;
-    lastName: string;
-    role: string;
-    scopeKind: string;
-    districtId: string | null;
-    districtName: string | null;
-    permissions: string[];
-    assignedCategoryIds: string[];
-  };
+    name: string;
+    orgName: string | null;
+  }>;
+}
+
+export interface AuthResult extends TokenPair {
+  user: AuthUserProfile;
 }
 
 @Injectable()
@@ -121,12 +132,9 @@ export class AuthService {
       throw new ForbiddenException("Hisob faol emas — ma'muriyatga murojaat qiling");
     }
 
-    const [tokens, assignees] = await Promise.all([
+    const [tokens, profile] = await Promise.all([
       this.issueTokens(user.id, user.username, meta),
-      this.prisma.districtAssignee.findMany({
-        where: { userId: user.id },
-        select: { categoryId: true },
-      }),
+      this.getMe(user.id),
     ]);
 
     await this.prisma.user.update({
@@ -136,30 +144,163 @@ export class AuthService {
 
     return {
       ...tokens,
-      user: {
-        id: user.id,
-        username: user.username,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        role: user.role,
-        scopeKind: user.scopeKind,
-        districtId: user.districtId,
-        districtName: user.district?.name ?? null,
-        // ⚠️ `owner` da ro'yxat BO'SH bo'lishi mumkin va panel buni
-        // `role === "owner"` bo'yicha hal qiladi — serverdagi
-        // `PermissionsGuard` bilan AYNI mantiq.
-        permissions:
-          user.role === "owner"
-            ? (ROLE_DEFAULT_PERMISSIONS.admin ?? [])
-            : user.permissions,
-        assignedCategoryIds: assignees.map((a) => a.categoryId),
-      },
+      user: profile,
     };
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  //  YANGILASH
-  // ─────────────────────────────────────────────────────────────────
+  private normalizeUzPhone(raw: string | null | undefined): string | null {
+    if (raw === undefined || raw === null) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const digits = trimmed.replace(/[^\d]/g, "");
+    if (digits.length === 9) return "+998" + digits;
+    if (digits.length === 12 && digits.startsWith("998")) return "+" + digits;
+    throw new BadRequestException(
+      "Telefon raqami noto'g'ri formatda (masalan: +998901234567)",
+    );
+  }
+
+  async getMe(userId: string): Promise<AuthUserProfile> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        username: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        telegramId: true,
+        role: true,
+        scopeKind: true,
+        districtId: true,
+        permissions: true,
+        isActive: true,
+        isArchived: true,
+        district: { select: { name: true } },
+        assignmentRules: {
+          select: {
+            categoryId: true,
+            category: { select: { id: true, name: true, orgName: true } },
+          },
+          orderBy: { category: { sortOrder: "asc" } },
+        },
+      },
+    });
+    if (!user || user.isArchived || !user.isActive) {
+      throw new UnauthorizedException("Foydalanuvchi topilmadi yoki faol emas");
+    }
+    return {
+      id: user.id,
+      username: user.username,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      phone: user.phone ?? null,
+      telegramId: user.telegramId ?? null,
+      role: user.role,
+      scopeKind: user.scopeKind,
+      districtId: user.districtId,
+      districtName: user.district?.name ?? null,
+      permissions:
+        user.role === "owner"
+          ? (ROLE_DEFAULT_PERMISSIONS.admin ?? [])
+          : user.permissions,
+      assignedCategoryIds: user.assignmentRules.map((r) => r.categoryId),
+      assignedCategories: user.assignmentRules.map((r) => ({
+        id: r.category.id,
+        name: r.category.name,
+        orgName: r.category.orgName ?? null,
+      })),
+    };
+  }
+
+  async updateOwnProfile(
+    userId: string,
+    dto: {
+      firstName: string;
+      lastName: string;
+      phone?: string | null;
+      telegramId?: string | null;
+    },
+  ): Promise<AuthUserProfile> {
+    const firstName = dto.firstName.trim();
+    const lastName = dto.lastName.trim();
+    if (firstName.length < 2 || lastName.length < 2) {
+      throw new BadRequestException("Ism va familiya kamida 2 belgidan iborat bo'lishi kerak");
+    }
+
+    const phone = dto.phone !== undefined ? this.normalizeUzPhone(dto.phone) : undefined;
+    const tgTrimmed =
+      dto.telegramId !== undefined ? (dto.telegramId?.trim() || null) : undefined;
+
+    if (tgTrimmed) {
+      const taken = await this.prisma.user.findFirst({
+        where: { telegramId: tgTrimmed, id: { not: userId } },
+        select: { id: true },
+      });
+      if (taken) {
+        throw new ConflictException("Bu Telegram ID boshqa foydalanuvchiga biriktirilgan");
+      }
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        firstName,
+        lastName,
+        ...(phone !== undefined ? { phone } : {}),
+        ...(tgTrimmed !== undefined ? { telegramId: tgTrimmed } : {}),
+      },
+    });
+
+    this.logger.log("[AUDIT] auth.update_profile user=" + userId);
+    return this.getMe(userId);
+  }
+
+  async changeOwnPassword(
+    userId: string,
+    dto: { currentPassword: string; newPassword: string },
+    meta: { ip?: string | null; userAgent?: string | null } = {},
+  ): Promise<AuthResult> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        username: true,
+        passwordHash: true,
+        isActive: true,
+        isArchived: true,
+      },
+    });
+    if (!user || user.isArchived || !user.isActive) {
+      throw new ForbiddenException("Hisob faol emas");
+    }
+
+    const valid = await argon2.verify(user.passwordHash, dto.currentPassword);
+    if (!valid) {
+      throw new BadRequestException("Joriy parol noto'g'ri");
+    }
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestException("Yangi parol eskisidan farq qilishi kerak");
+    }
+
+    const passwordHash = await AuthService.hashPassword(dto.newPassword);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+    });
+
+    await this.revokeAll(user.id);
+    const [tokens, profile] = await Promise.all([
+      this.issueTokens(user.id, user.username, meta),
+      this.getMe(user.id),
+    ]);
+
+    this.logger.log("[AUDIT] auth.change_password user=" + user.id + " username=" + user.username);
+    return {
+      ...tokens,
+      user: profile,
+    };
+  }
 
   async refresh(
     refreshToken: string,

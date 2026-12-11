@@ -605,17 +605,25 @@ export class ReportsService {
         ? { group: { mahalla: { districtId: query.districtId } } }
         : {};
 
-    const signalWhere: Prisma.GroupSignalWhereInput = {
-      ...signalScopeWhere(scope, { includeUnassigned: isProvinceWide(scope) }),
-      ...(hasPeriod ? { createdAt: period } : {}),
-      ...groupFilter,
-    };
+    const signalScope = signalScopeWhere(scope, {
+      includeUnassigned: isProvinceWide(scope),
+    }) as Prisma.GroupSignalWhereInput;
+    const signalAnd: Prisma.GroupSignalWhereInput[] = [];
+    if (Object.keys(signalScope).length > 0) signalAnd.push(signalScope);
+    if (hasPeriod) signalAnd.push({ createdAt: period });
+    if (Object.keys(groupFilter).length > 0) signalAnd.push(groupFilter);
+    const signalWhere: Prisma.GroupSignalWhereInput =
+      signalAnd.length > 0 ? { AND: signalAnd } : {};
 
-    const securityWhere: Prisma.SecurityEventWhereInput = {
-      ...signalScopeWhere(scope, { includeUnassigned: true }),
-      ...(hasPeriod ? { createdAt: period } : {}),
-      ...groupFilter,
-    };
+    const securityScope = signalScopeWhere(scope, {
+      includeUnassigned: isProvinceWide(scope),
+    }) as Prisma.SecurityEventWhereInput;
+    const securityAnd: Prisma.SecurityEventWhereInput[] = [];
+    if (Object.keys(securityScope).length > 0) securityAnd.push(securityScope);
+    if (hasPeriod) securityAnd.push({ createdAt: period });
+    if (Object.keys(groupFilter).length > 0) securityAnd.push(groupFilter);
+    const securityWhere: Prisma.SecurityEventWhereInput =
+      securityAnd.length > 0 ? { AND: securityAnd } : {};
 
     const now = new Date();
 
@@ -825,19 +833,22 @@ export class ReportsService {
   }
 
   private baseWhere(scope: ScopeContext, query: ReportQuery): Prisma.IssueWhereInput {
-    return {
-      ...mahallaScopeWhere(scope, { includeUnassigned: isProvinceWide(scope) }),
-      ...(query.from || query.to
-        ? {
-            createdAt: {
-              ...(query.from ? { gte: new Date(query.from) } : {}),
-              ...(query.to ? { lte: new Date(query.to) } : {}),
-            },
-          }
-        : {}),
-      ...(query.districtId ? { mahalla: { districtId: query.districtId } } : {}),
-      ...(query.mahallaId ? { mahallaId: query.mahallaId } : {}),
-      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    };
+    const and: Prisma.IssueWhereInput[] = [];
+    const scopeClause = mahallaScopeWhere(scope, {
+      includeUnassigned: isProvinceWide(scope),
+    }) as Prisma.IssueWhereInput;
+    if (Object.keys(scopeClause).length > 0) and.push(scopeClause);
+    if (query.from || query.to) {
+      and.push({
+        createdAt: {
+          ...(query.from ? { gte: new Date(query.from) } : {}),
+          ...(query.to ? { lte: new Date(query.to) } : {}),
+        },
+      });
+    }
+    if (query.districtId) and.push({ mahalla: { districtId: query.districtId } });
+    if (query.mahallaId) and.push({ mahallaId: query.mahallaId });
+    if (query.categoryId) and.push({ categoryId: query.categoryId });
+    return and.length > 0 ? { AND: and } : {};
   }
 }

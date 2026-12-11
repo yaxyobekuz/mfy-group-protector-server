@@ -9,7 +9,7 @@
  * o'zi saqlaydi va har muhitda bir xil ishlaydi.
  */
 
-import { Body, Controller, Headers, HttpCode, Post, Get } from "@nestjs/common";
+import { Body, Controller, Headers, HttpCode, Patch, Post, Get } from "@nestjs/common";
 
 import {
   ClientIp,
@@ -19,7 +19,7 @@ import {
 } from "../../common/decorators";
 import { RateLimit, THROTTLE } from "../../common/throttle";
 import { AuthService } from "./auth.service";
-import { LoginDto, RefreshDto } from "./dto/auth.dto";
+import { ChangePasswordDto, LoginDto, RefreshDto, UpdateOwnProfileDto } from "./dto/auth.dto";
 
 @Controller("auth")
 export class AuthController {
@@ -82,6 +82,25 @@ export class AuthController {
    */
   @Get("me")
   me(@CurrentUser() user: RequestUser) {
-    return user;
+    return this.auth.getMe(user.id);
+  }
+
+  @Patch("profile")
+  updateProfile(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: UpdateOwnProfileDto,
+  ) {
+    return this.auth.updateOwnProfile(user.id, dto);
+  }
+
+  @Post("change-password")
+  @HttpCode(200)
+  changePassword(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: ChangePasswordDto,
+    @ClientIp() ip: string | null,
+    @Headers("user-agent") userAgent?: string,
+  ) {
+    return this.auth.changeOwnPassword(user.id, dto, { ip, userAgent });
   }
 }

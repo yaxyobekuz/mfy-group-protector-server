@@ -63,6 +63,7 @@ import { groupListWhere } from "../../common/group-filter.util";
 import {
   canTouchDistrict,
   canTouchGroup,
+  isProvinceWide,
   signalScopeWhere,
   type ScopeContext,
 } from "../../common/scope.util";
@@ -521,7 +522,7 @@ export class SecurityService {
 
   /** Panel sarlavhasidagi raqamlar. */
   async stats(scope: ScopeContext) {
-    const where = signalScopeWhere(scope, { includeUnassigned: true });
+    const where = signalScopeWhere(scope, { includeUnassigned: isProvinceWide(scope) });
 
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 

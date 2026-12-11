@@ -5,6 +5,7 @@ import { ReportsService } from "./reports.service";
 import { ReportsExportService } from "./reports-export.service";
 import { ReportsCoverageService } from "./reports-coverage.service";
 import { ReportsSvodService } from "./reports-svod.service";
+import { ReportsBreakdownService } from "./reports-breakdown.service";
 
 @Module({
   controllers: [ReportsController],
@@ -13,6 +14,7 @@ import { ReportsSvodService } from "./reports-svod.service";
     ReportsExportService,
     ReportsCoverageService,
     ReportsSvodService,
+    ReportsBreakdownService,
   ],
 })
 export class ReportsModule {}

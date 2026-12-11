@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res } from "@nestjs/common";
+import { Controller, ForbiddenException, Get, Param, Query, Res } from "@nestjs/common";
 import type { Response } from "express";
 
 import {
@@ -12,6 +12,7 @@ import { ReportsService } from "./reports.service";
 import { ReportsExportService } from "./reports-export.service";
 import { ReportsCoverageService } from "./reports-coverage.service";
 import { ReportsSvodService } from "./reports-svod.service";
+import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { DailyQuery, ReportQuery, SvodQuery } from "./dto/reports.dto";
 
 @Controller("reports")
@@ -21,7 +22,21 @@ export class ReportsController {
     private readonly exporter: ReportsExportService,
     private readonly coverage: ReportsCoverageService,
     private readonly svodService: ReportsSvodService,
+    private readonly breakdownService: ReportsBreakdownService,
   ) {}
+
+  @Get("direction-breakdown")
+  directionBreakdown(@CurrentUser() user: RequestUser, @Query() query: ReportQuery) {
+    const allowed =
+      user.role === "owner" ||
+      user.permissions.includes("reports.view") ||
+      user.permissions.includes("issues.view") ||
+      user.permissions.includes("signals.view");
+    if (!allowed) {
+      throw new ForbiddenException("Ruxsat yetarli emas");
+    }
+    return this.breakdownService.directionBreakdown(toScope(user), query);
+  }
 
   @Get("categories")
   @RequirePermissions("reports.view")
