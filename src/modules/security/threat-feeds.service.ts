@@ -57,7 +57,7 @@ import { normalizeHost } from "./threat-rules";
  * bitta noto'g'ri javob butun bazani va bot xotirasini to'ldirib
  * qo'yardi.
  */
-const MAX_HOSTS_PER_FEED = 200_000;
+const MAX_HOSTS_PER_FEED = 500_000;
 
 /**
  * BOTGA BERILADIGAN RO'YXATNING UMUMIY CHEGARASI.
@@ -81,7 +81,7 @@ const MAX_HOSTS_PER_FEED = 200_000;
  * ~343 000). Chegara baribir kerak: bot ro'yxatni XOTIRADA
  * saqlaydi va cheksiz o'sish uni yiqitardi.
  */
-const MAX_BLOCKLIST_HOSTS = 500_000;
+const MAX_BLOCKLIST_HOSTS = 1_000_000;
 
 /**
  * YUKLAB OLISH UCHUN KUTISH VAQTI.

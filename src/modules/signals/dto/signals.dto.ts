@@ -1,6 +1,7 @@
 import { Transform } from "class-transformer";
 import {
   IsEnum,
+  IsIn,
   IsOptional,
   IsString,
   Length,
@@ -15,7 +16,9 @@ import {
 } from "@prisma/client";
 
 export class ListSignalsQuery extends PaginationQuery {
-  @IsOptional() @IsEnum(SignalStatus) status?: SignalStatus;
+  @IsOptional()
+  @IsIn([...Object.values(SignalStatus), "all"])
+  status?: SignalStatus | "all";
   @IsOptional() @IsEnum(SignalKind) kind?: SignalKind;
   @IsOptional() @IsEnum(SignalSeverity) severity?: SignalSeverity;
   @IsOptional() @IsString() chatId?: string;

@@ -606,8 +606,8 @@ export class SignalsService {
       and.push(scopeClause);
     }
 
-    if (options.includeStatus) {
-      and.push({ status: query.status ?? SignalStatus.new });
+    if (options.includeStatus && query.status !== "all") {
+      and.push({ status: (query.status as SignalStatus | undefined) ?? SignalStatus.new });
     }
     if (query.kind) and.push({ kind: query.kind });
     if (query.severity) and.push({ severity: query.severity });

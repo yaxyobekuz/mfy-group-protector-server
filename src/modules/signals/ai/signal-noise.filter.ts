@@ -309,6 +309,12 @@ const RAW_BROADCAST_PARTS: readonly string[] = [
   "ma'lum qilamiz", "маълум киламиз", "маълум қиламиз",
   "eslatma", "эслатма", "tadbir", "тадбир", "yig'ilish bo'ladi",
   "йигилиш булади", "йиғилиш бўлади", "tabriklaymiz", "табриклаймиз",
+  "огох булин", "огоҳ бўлин", "огох бўлин", "фиробгар",
+  "киберфиробгар", "киберфирибгар", "kiberfiribgar", "kiberfirobgar",
+  "gaz balon keldi", "газбалон келди", "газ балон келди",
+  "газбалонга тайергарлик", "газ балонга тайёргарлик", "gaz balonga tayyorgarlik",
+  "tarqatilmoqda", "тарқатилмоқда", "таркатилмокда",
+  "hurmatli fuqarolar", "хурматли фукаролар", "ҳурматли фуқаролар",
 ];
 
 /**
@@ -366,9 +372,26 @@ const PURE_INQUIRY_PATTERNS = [
   /(?:o['\u02bc]?chadimi|\u045e\u0447\u0430\u0434\u0438\u043c\u0438|o['\u02bc]?chdimi|\u045e\u0447\u0434\u0438\u043c\u0438|yonamikin|\u0451\u043d\u0430\u043c\u0438\u043a\u0438\u043d|yonadimi|\u0451\u043d\u0430\u0434\u0438\u043c\u0438|qachon keladi|kchon keladi|\u049b\u0430\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|\u043a\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|xabar yo['\u02bc]?qmi|\u0445\u0430\u0431\u0430\u0440 \u0439\u045e\u049b\u043c\u0438|nma boldi|nima bo['\u02bc]?ldi|\u043d\u0438\u043c\u0430 \u0431\u045e\u043b\u0434\u0438|keladimi|\u043a\u0435\u043b\u0430\u0434\u0438\u043c\u0438|beriladimi|\u0431\u0435\u0440\u0438\u043b\u0430\u0434\u0438\u043c\u0438|yoqildimi|\u0451\u049b\u0438\u043b\u0434\u0438\u043c\u0438|ishlayaptimi|\u0438\u0448\u043b\u0430\u044f\u043f\u0442\u0438\u043c\u0438)/i,
 ];
 
+const SHORT_EMERGENCY_WORDS_RE =
+  /(?:svet|sivet|sivot|tok|elektr|gaz|suv|yong['\u02bc]?in|avariya|quvur|свет|сивет|ток|электр|газ|сув|авария|ёнғин|ёнгин|қувур|кувур)/i;
+
+const AWARENESS_OR_DELIVERY_PATTERNS: readonly RegExp[] = [
+  /(?:diqqat|диққат|диккат|ogoh\s+bo'?ling?|ого[ҳх]\s+б[ўу]лин[г]?).*(?:firibgar|фирибгар|фиробгар|kiber|кибер|apk|карта|karta)/i,
+  /(?:kiberfiribgar|kiberfirobgar|киберфирибгар|киберфиробгар)/i,
+  /(?:gaz\s*balon|газ\s*балон|газбалон).*(?:keldi|келди|kelarkan|келаркан|tarqatil|тар[қк]атил|o'?tadi|[ўу]тади|tayyorgarlik|тай[ёе]ргарлик)/i,
+  /(?:brak|брак).*(?:almashtir|алиштир|алмаштир)/i,
+  /(?:kecha\s+gaz\s+o|кеча\s+газ\s+о).*(?:tekshir|текшир|brak|брак|alishtir|алиштир|almashtir|алмаштир)/i,
+];
+
 function detectHeuristicNoise(raw: string): NoiseReason | null {
   const trimmed = raw.trim().replace(/[\u2018\u2019\u02bc`]/g, "'");
   if (!trimmed) return "matn-yo'q";
+  if (trimmed.length < 15 && !SHORT_EMERGENCY_WORDS_RE.test(trimmed)) {
+    return "qisqa-rozilik";
+  }
+  if (AWARENESS_OR_DELIVERY_PATTERNS.some((re) => re.test(trimmed))) {
+    return "e'lon-ogohlantirish";
+  }
   if (LOOKUP_REQUEST_PATTERNS.some((re) => re.test(trimmed))) return "telefon-sorov";
   if (!CIVIC_EMERGENCY_HINT.test(trimmed) && AD_PROMO_PATTERNS.some((re) => re.test(trimmed))) {
     return "reklama-elon";

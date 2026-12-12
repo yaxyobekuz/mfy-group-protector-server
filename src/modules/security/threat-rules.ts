@@ -154,23 +154,32 @@ const TRUSTED_OFFICIAL_DOMAINS: readonly string[] = [
   "xabar.uz",
   "youtube.com",
   "youtu.be",
+  "cyberhimoya.uz",
+  "cert.uz",
+  "csec.uz",
+  "iiv.uz",
+  "mvd.uz",
+  "uzbekistan.uz",
+  "cbu.uz",
 ];
 
 const UZBEK_DOTTED_PHONE_RE =
-  /^(?:998\.)?(?:33|50|55|70|71|74|77|88|90|91|93|94|95|97|98|99)\.\d{3}\.\d{2}\.\d{2}$/;
-const SHORT_DOTTED_PHONE_RE = /^\d{2}\.\d{3}\.\d{2}\.\d{2}$/;
+  /^(?:998\.)?(?:33|50|55|70|71|74|77|88|90|91|93|94|95|97|98|99)\.(?:\d{3}\.\d{2}\.\d{2}|\d{2}\.\d{2}\.\d{2})$/;
+const SHORT_DOTTED_PHONE_RE = /^\d{2}\.(?:\d{3}\.\d{2}\.\d{2}|\d{2}\.\d{2}\.\d{2})$/;
 
 export const looksLikeUzbekDottedPhone = (raw: string): boolean => {
-  const cleaned = raw.trim().replace(/^https?:\/\//i, "").split(/[/?#]/)[0] ?? "";
+  const cleaned =
+    raw
+      .trim()
+      .replace(/^(?:https?:\/\/|tel:)/i, "")
+      .replace(/^\+/, "")
+      .split(/[/?#]/)[0]
+      ?.replace(/[.,;:!?)]+$/, "") ?? "";
   return UZBEK_DOTTED_PHONE_RE.test(cleaned) || SHORT_DOTTED_PHONE_RE.test(cleaned);
 };
 
-const isBareIpv4WithoutSchemeOrPath = (raw: string, host: string): boolean => {
-  const trimmed = raw.trim();
-  if (/^https?:\/\//i.test(trimmed)) return false;
-  const afterHost = trimmed.slice(host.length);
-  return !/^[:/]/.test(afterHost);
-};
+const hasExplicitHttpScheme = (raw: string): boolean =>
+  /^https?:\/\//i.test(raw.trim());
 
 const URL_SHORTENERS = new Set([
   "bit.ly", "tinyurl.com", "goo.gl", "t.co", "ow.ly", "is.gd", "buff.ly",
@@ -462,7 +471,7 @@ export const inspectUrl = (
    */
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
     if (looksLikeUzbekDottedPhone(url)) return null;
-    if (isBareIpv4WithoutSchemeOrPath(url, host)) return null;
+    if (!hasExplicitHttpScheme(url)) return null;
     return { kind: "suspicious_url", reason: "raw_ip_host", url, urlHost: host };
   }
 
@@ -964,7 +973,7 @@ export const inspectText = (
     const host = hostOf(url);
     if (!host) return false;
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
-      if (looksLikeUzbekDottedPhone(url) || isBareIpv4WithoutSchemeOrPath(url, host)) {
+      if (looksLikeUzbekDottedPhone(url) || !hasExplicitHttpScheme(url)) {
         return false;
       }
     }

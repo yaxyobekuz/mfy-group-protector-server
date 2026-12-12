@@ -48,7 +48,7 @@ import type {
   CreateIssueDto,
   ListIssuesQuery,
   ResolveIssueDto,
-  UpdateIssueTerritoryDto,
+  UpdateIssueCategoryDto, UpdateIssueTerritoryDto,
 } from "./dto/issues.dto";
 
 /** Tranzaksiya ichida ishlatiladigan client turi. */
@@ -514,6 +514,91 @@ export class IssuesService {
   }
 
   /** Hududni (MFY) qo'lda biriktirish va xohishga ko'ra ijrochini avtomatik belgilash. */
+
+  async updateCategory(
+    id: string,
+    dto: UpdateIssueCategoryDto,
+    scope: ScopeContext,
+  ) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException(
+        "Yo'nalishni faqat tuman operatori yoki admin o'zgartira oladi",
+      );
+    }
+
+    const issue = await this.loadForWrite(id, scope);
+
+    if (CLOSED_STATUSES.includes(issue.status)) {
+      throw new BadRequestException(
+        "Yopilgan murojaatning yo'nalishini o'zgartirib bo'lmaydi",
+      );
+    }
+
+    const nextCategory = await this.prisma.issueCategory.findUnique({
+      where: { id: dto.categoryId },
+      select: { id: true, name: true, isActive: true, slaHours: true },
+    });
+    if (!nextCategory || !nextCategory.isActive) {
+      throw new BadRequestException("Tanlangan yo'nalish faol emas yoki topilmadi");
+    }
+
+    if (nextCategory.id === issue.categoryId) {
+      return this.findOne(id, scope);
+    }
+
+    const shouldAutoAssign = dto.autoAssign !== false;
+    const auto =
+      shouldAutoAssign && issue.mahallaId
+        ? await this.rules.fieldsFor(
+            issue.mahallaId,
+            nextCategory.id,
+            nextCategory.slaHours,
+          )
+        : null;
+
+    const nextAssigneeId = auto ? auto.assigneeId : issue.assigneeId;
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.issue.update({
+        where: { id },
+        data: {
+          categoryId: nextCategory.id,
+          ...(auto
+            ? {
+                assigneeId: auto.assigneeId,
+                ...(issue.dueSource !== "manual"
+                  ? { dueAt: auto.dueAt, dueSource: "rule" }
+                  : {}),
+              }
+            : {}),
+        },
+      });
+
+      await tx.issueComment.create({
+        data: {
+          issueId: id,
+          userId: scope.userId,
+          isPublic: false,
+          body: `Yo'nalish o'zgartirildi: ${issue.category.name} → ${nextCategory.name}`,
+        },
+      });
+    });
+
+    this.logger.log(
+      `[AUDIT] issue.change_category issueId=${id} from=${issue.categoryId} to=${nextCategory.id} assigneeId=${nextAssigneeId ?? "none"} actor=${scope.userId}`,
+    );
+
+    if (
+      nextAssigneeId &&
+      nextAssigneeId !== issue.assigneeId &&
+      nextAssigneeId !== scope.userId
+    ) {
+      void this.notify.notifyStaffAssigned(id, scope.userId).catch(() => undefined);
+    }
+
+    return this.findOne(id, scope);
+  }
+
   async updateTerritory(
     id: string,
     dto: UpdateIssueTerritoryDto,
@@ -1007,6 +1092,7 @@ export class IssuesService {
         sourceMeta: true,
         categoryId: true,
         dueAt: true,
+        dueSource: true,
         assigneeId: true,
         mahallaId: true,
         authorChatId: true,

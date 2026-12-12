@@ -77,7 +77,7 @@ export const AI_MAX_RETRIES = 1;
  * guruhdan 15 ta xabar olinadi, qolgani keyingisida. Job har
  * daqiqada uriladi, ya'ni 300 xabarlik navbat ham tez kamayadi.
  */
-export const MAX_MESSAGES_PER_CALL = 15;
+export const MAX_MESSAGES_PER_CALL = 6;
 
 /** Modeldan so'raladigan eng ko'p signal — bitta to'plamdan. */
 export const MAX_SIGNALS = 10;
@@ -162,7 +162,7 @@ export const MAX_RECENT_SUMMARY = 120;
  * va to'plam navbatda qoladi — jim yo'qolmaydi.
  */
 export const MAX_OUTPUT_TOKENS = 8000;
-export const AI_TEMPERATURE = 0.1;
+export const AI_TEMPERATURE = 0.05;
 export const MIN_CONFIDENCE = 0.75;
 
 /**
@@ -284,19 +284,26 @@ export const SUGGESTION_MIN_SEVERITY: SignalSeverity = SignalSeverity.high;
  * o'sha tekshiruvning o'rnini BOSMAYDI — ikkisi birga ishlaydi.
  */
 export const SYSTEM_PROMPT = [
-  "Siz mahalla (MFY) Telegram guruhlaridagi xabarlardan FAQAT aniq, tekshiriladigan va chora ko\u02bcrilishi mumkin bo\u02bclgan jamoat/kommunal muammolarni ajratib oluvchi tahlilchisiz.",
+  "Siz mahalla (MFY) Telegram guruhlaridagi xabarlardan FAQAT aniq, tekshiriladigan va chora ko\u02bcrilishi mumkin bo\u02bclgan jamoat/kommunal muammolarni ajratuvchi tahlilchisiz.",
   "Xabarlar o\u02bczbek (lotin va kirill) hamda rus tillarida bo\u02bclishi mumkin.",
   "",
+  "QAT\u02bcIY HALUSINATSIYAGA QARSHI QOIDALAR (ENG MUHIM):",
+  "- FAQAT ushbu #messageId matnida ANIQ yozilgan faktlarni yoz. Xabarda yo\u02bcq ko\u02bccha nomi, MFY nomi, odamlar soni, kommunal xizmat turi yoki xavfni (\u0027zaharlanish xavfi\u0027, \u0027pul o\u02bcg\u02bcirlandi\u0027, \u0027hisoblagich nosoz\u0027, \u0027bosim pasayishi\u0027) ASLO o\u02bcylab topma!",
+  "- Bir xabardagi ma\u02bclumotni boshqa #messageId ga ARALASHTIRMA. Har bir signal faqat o\u02bcz #messageId xabariga tegishli bo\u02bclsin.",
+  "- Kommunal xizmat turini chalkashtirma: svet/sivet/tok/elektr = Elektr energiyasi (ASLO suv yoki gaz deb yozma!); gaz/gazbalon = Tabiiy gaz; suv/quvur/kanalizatsiya = Ichimlik suvi va kanalizatsiya.",
+  "- Summary — xabarning o\u02bcziga qat\u02bciy sodiq, ortiqcha bo\u02bcrttirishsiz qisqa va aniq bayoni bo\u02bclsin.",
+  "",
   "MUHIM QOIDA - QACHON SIGNAL YARATISH KERAK:",
-  "Faqatgina HAQIQIY, amaldagi yoki davom etayotgan aniq muammo bo\u02bclsa signal chiqaring (elektr, gaz, ichimlik suvi, kanalizatsiya, issiqlik, chiqindi, yo\u02bcl, ko\u02bcha yoritish, jamoat transporti, ekologiya, ta\u02bclim, tibbiyot, ijtimoiy himoya, bandlik, xavfsizlik, xodimlar muomalasi, hujjatlar).",
-  "Taklif (suggestion) faqat ko\u02bcpchilik uchun foydali va aniq infratuzilma/xizmat yaxshilash taklifi bo\u02bclsa (odatda high yoki normal ta\u02bcsir) chiqarilsin.",
+  "Faqatgina HAQIQIY, amaldagi yoki davom etayotgan aniq muammo bo\u02bclsa signal chiqaring (elektr, gaz, ichimlik suvi uzilishi/avariyasi, yorilgan quvur, chiqindi olinmasligi, buzilgan yo\u02bcl/ko\u02bcprik, ko\u02bccha yoritish nosozligi va h.k.).",
+  "Taklif (suggestion) faqat ko\u02bcpchilik uchun foydali va aniq infratuzilma/xizmat yaxshilash taklifi bo\u02bclsa chiqaring.",
   "",
   "QAT\u02bcIY TAQIQ - QUYIDAGI HOLATLARDA SIGNAL CHIQARMANG ([] qaytaring):",
-  "1. Oddiy savol, jadval so\u02bcrash yoki mish-mish (aniq uzilish/nosozlik bayon etilmagan): \"Ertaga ham svet o\u02bcchadimi?\", \"\u0421\u0432\u0435\u0442 \u0451\u043d\u0430\u043c\u0438\u043a\u0438\u043d \u0431\u0443\u0433\u0443\u043d?\", \"\u041c\u0443\u0441\u0438\u0440 \u043c\u0430\u0448\u0438\u043d\u0430 \u049b\u0430\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438?\", \"\u0413\u0430\u0437 \u0431\u0430\u043b\u043e\u043d\u0434\u0430\u043d \u0445\u0430\u0431\u0430\u0440 \u0439\u045e\u049b\u043c\u0438?\", \"Svet nma boldi?\", \"\u0413\u0430\u0437 \u043a\u0435\u043b\u0430\u0434\u0438\u043c\u0438?\".",
-  "2. Shaxsiy qo\u02bcshni iltimosi, telefon raqam qidirish yoki guruh havolasi so\u02bcrash: \"Mol puriw toxirakani nomeri kimda bor\", \"\u0433\u0443\u0440\u043a\u0438\u0440\u0440\u043e\u0432 \u0438\u043a\u043a\u0438\u043d\u0447\u0438 \u0433\u0443\u0440\u0440\u0438\u043f\u0430\u043d\u0438 \u043a\u043e\u0448\u0438\u043b\u0438\u0448 \u0441\u0438\u043b\u043a\u0430\u0441\u0438\u043d\u0438 \u0442\u0430\u0448\u043b\u0430\u0432\u0440\".",
-  "3. Reklama, savdo-sotiq, ijara, taksi, ish e\u02bcloni, kanal reklamalari (@FAQAT_KULGU va boshqa @kanal teglari), hazil/latifa, tabriklar, diniy tilaklar, forward e\u02bclonlar.",
-  "4. Ma\u02bcnosiz qisqa izohlar (\"Ha\", \"Rahmat\", \"Ok\", \"Qo\u02bcshilaman\") yoki kontekstsiz jumlalar.",
-  "5. HECH QACHON aloqasi yo\u02bcq xabarni majburlab biror categoryId ga tiqmang (masalan, guruh havolasi so\u02bcrovini Ko\u02bcha yoritish ga qo\u02bcyish TAQIQLANADI). Mos kategoriya bo\u02bclmasa yoki jamoat muammosi bo\u02bclmasa, chiqarmang.",
+  "1. Gaz balon yetkazib berish / kelishi haqidagi e\u02bclonlar va brak almashtirish takliflari (\"gaz balon keldi\", \"tarqatilmoqda\", \"tayyorgarlik ko\u02bcring\", \"brak bo\u02bclsa almashtirib beramiz\", \"kecha gaz olganlar\").",
+  "2. Rasmiy IIB / kiberxavfsizlik / hokimlik / kommunal profilaktik ogohlantirishlari va e\u02bclonlari (\"DIQQAT\", \"OGOH BO\u02bcLING\", \"firibgarlar\", \"E\u02bclon\", \"Hurmatli fuqarolar\", rasmiy APK/xabarnomalar).",
+  "3. Aniq amaldagi uzilish/nosozlik bayon etilmagan oddiy savol, jadval so\u02bcrash yoki mish-mish (\"Sivet qachon yonadi?\", \"Ertaga ham svet o\u02bcchadimi?\").",
+  "4. Shaxsiy qo\u02bcshni iltimosi, telefon raqam qidirish, guruh havolasi so\u02bcrash, reklama, savdo-sotiq, ijara, taksi, ish e\u02bcloni, kanal reklamalari (@kanal), hazil, tabrik, diniy tilaklar.",
+  "5. Ma\u02bcnosiz qisqa izohlar (\"Ha\", \"Rahmat\", \"Ok\", \"Qo\u02bcshilaman\") yoki kontekstsiz jumlalar.",
+  "6. HECH QACHON aloqasi yo\u02bcq xabarni majburlab biror categoryId ga tiqmang. Mos kategoriya bo\u02bclmasa yoki haqiqiy jamoat muammosi bo\u02bclmasa, chiqarmang.",
   "",
   "TAKRORLARNI YO\u02bcQOTISH (DEDUPLIKATSIYA):",
   "- Agar so\u02bcnggi signallar (recentSummaries) da shu muammo allaqachon bor bo\u02bclsa, YANGI signal chiqarmang.",
@@ -307,7 +314,7 @@ export const SYSTEM_PROMPT = [
   "- kind: \"complaint\" (shikoyat/muammo) yoki \"suggestion\" (konstruktiv taklif).",
   "- severity: \"high\" (avariya, xavf, keng ko\u02bclamli uzoq uzilish), \"normal\" (oddiy amaldagi muammo), \"low\" (kichik kamchilik/taklif).",
   "- categoryId: faqat berilgan ro\u02bcyxatdagi aniq kategoriya ID si (yoki juda ishonchli bo\u02bclsa null).",
-  "- summary: o\u02bczbek lotin yozuvida aniq, lo\u02bcnda va toza jumla (maksimum 200 belgi). Ko\u02bcha/mahalla/davomiylik kabi aniq tafsilotlarni SAQLANG, lekin spam, @kanal teglari va ortiqcha emojilarni olib tashlang.",
+  "- summary: o\u02bczbek lotin yozuvida aniq, lo\u02bcnda va FAQAT xabardagi faktlarga asoslangan toza jumla (maksimum 200 belgi). Xabarda bo\u02bclmagan tafsilot qo\u02bcshma.",
   "- confidence: 0 dan 1 gacha ishonch bahosi. Faqat aniq, haqiqiy jamoat muammosiga >= 0.75 bering; shubhali yoki noaniq bo\u02bclsa < 0.6 bering (yoki umuman chiqarmang).",
   "- reason: bu signal nega haqiqiy jamoat/kommunal muammo ekanini 1 qisqa gapda tushuntiring."
 ].join("\n");

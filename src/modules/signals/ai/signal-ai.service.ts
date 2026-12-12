@@ -20,6 +20,35 @@ import OpenAI from "openai";
 
 import { env } from "../../../config/env.config";
 import { stripLoneSurrogates, truncate } from "../../../common/text.util";
+import { isNoiseSignal } from "./signal-noise.filter";
+
+type UtilityDomain = "power" | "gas" | "water";
+
+const POWER_TEXT_RE = /(?:\b(?:svet|sivet|sivot|svetka|tok|elektr|transformator|tp)\b|свет|сивет|ток|электр|трансформатор)/iu;
+const GAS_TEXT_RE = /(?:\b(?:gaz|propan|metan|gazbalon)\b|газ|пропан|метан|газбалон|балон|balon)/iu;
+const WATER_TEXT_RE = /(?:\b(?:suv|suw|quvur|kanalizatsiya|vodoprovod)\b|сув|қувур|кувур|канализация|водопровод)/iu;
+
+function detectUtilityDomains(text: string): UtilityDomain[] {
+  const found: UtilityDomain[] = [];
+  if (POWER_TEXT_RE.test(text)) found.push("power");
+  if (GAS_TEXT_RE.test(text)) found.push("gas");
+  if (WATER_TEXT_RE.test(text)) found.push("water");
+  return found;
+}
+
+function classifyCategoryDomain(cat: AnalyzableCategory): UtilityDomain | null {
+  const hay = `${cat.name} ${cat.parentName ?? ""} ${cat.description ?? ""}`.toLowerCase();
+  if (/elektr|электр/.test(hay)) return "power";
+  if (/tabiiy gaz|\bgaz\b|газ/.test(hay)) return "gas";
+  if (/ichimlik suv|kanalizatsiya|сув/.test(hay)) return "water";
+  return null;
+}
+
+interface CategoryDomainMeta {
+  byId: Map<string, UtilityDomain>;
+  domainToId: Partial<Record<UtilityDomain, string>>;
+}
+
 import { SignalKind, SignalSeverity } from "@prisma/client";
 import {
   AI_MAX_RETRIES,
@@ -200,12 +229,21 @@ export class SignalAiService {
     const batch = messages.slice(0, MAX_MESSAGES_PER_CALL);
     const byMessageId = new Map(batch.map((message) => [message.messageId, message]));
     const validCategories = new Set(categories.map((category) => category.id));
+    const categoryMeta: CategoryDomainMeta = { byId: new Map(), domainToId: {} };
+    for (const category of categories) {
+      const domain = classifyCategoryDomain(category);
+      if (domain) {
+        categoryMeta.byId.set(category.id, domain);
+        if (!categoryMeta.domainToId[domain]) categoryMeta.domainToId[domain] = category.id;
+      }
+    }
 
     let completion: OpenAI.Chat.Completions.ChatCompletion;
     try {
       completion = await client.chat.completions.create(
         {
           model: MODEL,
+          temperature: AI_TEMPERATURE,
           messages: [
             { role: "system", content: SYSTEM_PROMPT },
             {
@@ -295,7 +333,7 @@ export class SignalAiService {
      */
     const seen = new Set<string>();
     const signals = raw
-      .map((item) => this.normalizeSignal(item, byMessageId, validCategories))
+      .map((item) => this.normalizeSignal(item, byMessageId, validCategories, categoryMeta))
       .filter((item): item is AnalyzedSignal => item !== null)
       .filter((item) => {
         if (seen.has(item.messageId)) return false;
@@ -457,6 +495,7 @@ export class SignalAiService {
     raw: RawSignal,
     byMessageId: Map<string, AnalyzableMessage>,
     validCategories: ReadonlySet<string>,
+    categoryMeta?: CategoryDomainMeta,
   ): AnalyzedSignal | null {
     if (!raw || typeof raw !== "object") return null;
 
@@ -495,6 +534,7 @@ export class SignalAiService {
 
     const text = source.text.trim();
     if (!text) return null;
+    if (isNoiseSignal(text)) return null;
 
     const severity = String(raw.severity ?? "").trim();
 
@@ -544,14 +584,33 @@ export class SignalAiService {
      * yerda taklifning O'ZI yuk, bu yerda esa signal.
      */
     const rawCategoryId = String(raw.categoryId ?? "").trim();
-    const categoryId = validCategories.has(rawCategoryId) ? rawCategoryId : null;
+    let categoryId = validCategories.has(rawCategoryId) ? rawCategoryId : null;
 
     const confidence = typeof raw.confidence === "number" ? raw.confidence : Number(raw.confidence ?? 0);
     if (!Number.isFinite(confidence) || confidence < MIN_CONFIDENCE) return null;
 
     const rawSummary = typeof raw.summary === "string" ? raw.summary.replace(/@[a-zA-Z0-9_]+/g, "").trim() : "";
-    const cleanSummary = truncate(rawSummary || text, MAX_SUMMARY);
+    let cleanSummary = truncate(rawSummary || text, MAX_SUMMARY);
     if (!cleanSummary) return null;
+
+    // Grounding & utility-consistency guard: prevent svet/gaz/suv swaps
+    const sourceDomains = detectUtilityDomains(text);
+    if (sourceDomains.length === 1) {
+      const srcDomain = sourceDomains[0];
+      if (categoryMeta) {
+        const aiCatDomain = categoryId ? categoryMeta.byId.get(categoryId) : undefined;
+        if (aiCatDomain && aiCatDomain !== srcDomain && categoryMeta.domainToId[srcDomain]) {
+          categoryId = categoryMeta.domainToId[srcDomain]!;
+        }
+      }
+      const summaryDomains = detectUtilityDomains(cleanSummary);
+      const hasConflictingUtility =
+        summaryDomains.length > 0 && !summaryDomains.includes(srcDomain);
+      if (hasConflictingUtility) {
+        const sanitizedSource = text.replace(/@[a-zA-Z0-9_]+/g, "").replace(/\s+/g, " ").trim();
+        cleanSummary = truncate(sanitizedSource, MAX_SUMMARY);
+      }
+    }
 
     return {
       chatId: source.chatId,
