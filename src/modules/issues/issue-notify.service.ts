@@ -94,6 +94,67 @@ export class IssueNotifyService {
     );
   }
 
+  async sendCombinedSignalGroupResolution(input: {
+    chatId: string;
+    replyToMessageId: string | number;
+    senderName: string | null;
+    entries: Array<{ organizationName: string; resolution: string }>;
+    botUsername?: string;
+  }): Promise<boolean> {
+    if (!env.botToken || !input.chatId || input.entries.length === 0) return false;
+    const msgId = Number(input.replyToMessageId);
+    if (!Number.isFinite(msgId) || msgId <= 0) return false;
+
+    if (input.entries.length === 1) {
+      await this.sendSignalGroupResolution({
+        chatId: input.chatId,
+        replyToMessageId: msgId,
+        senderName: input.senderName,
+        organizationName: input.entries[0].organizationName,
+        resolution: input.entries[0].resolution,
+        botUsername: input.botUsername,
+      });
+      return true;
+    }
+
+    const botUser = (input.botUsername || "e_murojaat_bot").replace(/^@/, "");
+    const greeting = `Hurmatli <b>${this.escapeHtml(input.senderName?.trim() || "Fuqaro")}</b>!`;
+    const footer = `<blockquote>@${this.escapeHtml(botUser)}</blockquote>`;
+
+    const buildText = (maxPerEntry: number) => {
+      const blocks = input.entries.map((entry, idx) => {
+        const resClean = truncateText(entry.resolution.trim(), maxPerEntry);
+        return `<b>${idx + 1}. Mas'ul tashkilot:</b> ${this.escapeHtml(entry.organizationName)}\n${this.escapeHtml(resClean)}`;
+      });
+      return [greeting, "", ...blocks.flatMap((b) => [b, ""]), footer].join("\n");
+    };
+
+    let text = buildText(1800);
+    if (text.length > 3900) {
+      const overhead = greeting.length + footer.length + input.entries.length * 140 + 40;
+      const budget = Math.max(120, Math.floor((3900 - overhead) / input.entries.length));
+      text = buildText(budget);
+    }
+    if (text.length > 3900) {
+      text = buildText(Math.max(80, Math.floor(2400 / input.entries.length)));
+    }
+
+    await this.sendPayload(
+      {
+        chat_id: input.chatId,
+        text,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        reply_parameters: {
+          message_id: msgId,
+          allow_sending_without_reply: false,
+        },
+      },
+      "Guruh birlashgan reply xabari yuborilmadi",
+    );
+    return true;
+  }
+
   async sendComment(input: {
     chatId: string;
     publicNo: string;

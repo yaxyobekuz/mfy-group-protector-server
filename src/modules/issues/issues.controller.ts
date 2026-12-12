@@ -148,6 +148,13 @@ export class IssuesController {
     return this.issues.resolve(id, dto, toScope(user));
   }
 
+  @Post(":id/send-group-reply")
+  @RequirePermissions("issues.resolve")
+  @HttpCode(200)
+  sendGroupReply(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.issues.sendGroupReply(id, toScope(user));
+  }
+
   @Post(":id/reject/approve")
   @RequirePermissions("issues.resolve")
   @HttpCode(200)

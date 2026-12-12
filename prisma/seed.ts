@@ -58,7 +58,7 @@ const CATEGORIES = [
     slaHours: 24,
   },
   {
-    name: "Tabiiy gaz",
+    name: "Tabiiy va suyultirilgan gaz",
     orgName: "Shahar va tuman gaz taʼminoti boʻlimi",
     color: "#f97316",
     description: "Tabiiy va suyultirilgan gaz taʼminoti, bosim va quvur muammolari",
@@ -165,6 +165,33 @@ const CATEGORIES = [
     icon: "megaphone",
     slaHours: 48,
   },
+  {
+    name: "Internet va aloqa (Telekom)",
+    orgName: "Shahar va tuman telekommunikatsiya bogʻlamasi (Uztelecom)",
+    color: "#06b6d4",
+    description: "Uy interneti, mobil aloqa, optika va telekommunikatsiya tarmoqlari",
+    sortOrder: 150,
+    icon: "wifi",
+    slaHours: 48,
+  },
+  {
+    name: "Yoshlar ishlari agentligi",
+    orgName: "Shahar va tuman yoshlar ishlari boʻlimi",
+    color: "#8b5cf6",
+    description: "Yoshlar daftari, bandlik, sport maydonchalari va yoshlar tashabbuslari",
+    sortOrder: 160,
+    icon: "users",
+    slaHours: 72,
+  },
+  {
+    name: "Avtomobil yoʻllari (Yoʻl xoʻjaligi)",
+    orgName: "Shahar va tuman yoʻllardan foydalanish korxonasi",
+    color: "#78716c",
+    description: "Asfalt, shagʻal, ichki va mahalliy yoʻllar, trotuar, koʻprik va svetofor",
+    sortOrder: 170,
+    icon: "route",
+    slaHours: 72,
+  },
 ];
 
 /**
@@ -270,6 +297,14 @@ async function main(): Promise<void> {
   console.log("✓ Sozlamalar");
 
   // ── KATEGORIYALAR ───────────────────────────────────────────────
+  const oldGas = await prisma.issueCategory.findUnique({ where: { name: "Tabiiy gaz" } });
+  const newGas = await prisma.issueCategory.findUnique({ where: { name: "Tabiiy va suyultirilgan gaz" } });
+  if (oldGas && !newGas) {
+    await prisma.issueCategory.update({
+      where: { id: oldGas.id },
+      data: { name: "Tabiiy va suyultirilgan gaz" },
+    });
+  }
   for (const category of CATEGORIES) {
     await prisma.issueCategory.upsert({
       where: { name: category.name },

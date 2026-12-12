@@ -48,7 +48,7 @@ import {
 } from "./ai/signal-ai.constants";
 import { detectNoise, fingerprint, isNoiseSignal, topicKey } from "./ai/signal-noise.filter";
 import { truncate } from "../../common/text.util";
-import type { AttachSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
+import type { AttachSignalDto, DuplicateSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
 
 const MS_PER_HOUR = 3_600_000;
 
@@ -468,30 +468,48 @@ export class SignalsService {
             replyToText: sourceMsg?.replyToText ?? null,
             sentAt: sourceMsg?.sentAt ?? signal.sentAt,
           });
-            const row = await this.prisma.groupSignal.create({
-              data: {
-                chatId: signal.chatId,
-                messageId: signal.messageId,
-                kind: signal.kind,
-                severity: signal.severity,
-                summary: signal.summary,
-                // ⚠️ TAXMIN, FAKT EMAS: `null` bo'lishi mumkin va bu
-                // signalni yozishga to'sqinlik qilmaydi (izoh
-                // `signal-ai.service.ts#normalizeSignal` da).
-                categoryId: signal.categoryId,
-                senderTgId: signal.senderTgId,
-                senderName: signal.senderName,
-                senderUsername: enriched.senderUsername,
-                senderPhone: enriched.senderPhone,
-                originalText: enriched.originalText,
-                sentAt: signal.sentAt,
-                // Qamrov: AI nechta xabarni ko'rib shu xulosaga kelgan.
-                messageCount: result.consumed.length,
-                model: result.model,
-              },
-              select: { id: true },
+            const groupKey = signal.chatId + ":" + signal.messageId;
+            const targetCategoryIds: Array<string | null> =
+              signal.categoryIds && signal.categoryIds.length > 0
+                ? signal.categoryIds
+                : [signal.categoryId ?? null];
+            const existingRows = await this.prisma.groupSignal.findMany({
+              where: { groupKey },
+              select: { categoryId: true },
             });
-            created += 1;
+            const existingCatSet = new Set(existingRows.map((r) => r.categoryId ?? "__null__"));
+            let primaryRow: { id: string } | null = null;
+            for (let catIdx = 0; catIdx < targetCategoryIds.length; catIdx++) {
+              const catId = targetCategoryIds[catIdx];
+              const catKey = catId ?? "__null__";
+              if (existingCatSet.has(catKey)) continue;
+              const createdRow = await this.prisma.groupSignal.create({
+                data: {
+                  chatId: signal.chatId,
+                  messageId: signal.messageId,
+                  groupKey,
+                  isDuplicate: existingRows.length > 0 || catIdx > 0,
+                  kind: signal.kind,
+                  severity: signal.severity,
+                  summary: signal.summary,
+                  categoryId: catId,
+                  senderTgId: signal.senderTgId,
+                  senderName: signal.senderName,
+                  senderUsername: enriched.senderUsername,
+                  senderPhone: enriched.senderPhone,
+                  originalText: enriched.originalText,
+                  sentAt: signal.sentAt,
+                  messageCount: result.consumed.length,
+                  model: result.model,
+                },
+                select: { id: true },
+              });
+              existingCatSet.add(catKey);
+              if (!primaryRow) primaryRow = createdRow;
+              created += 1;
+            }
+            const row = primaryRow;
+            if (!row) continue;
 
             // ⚠️ YANGI SIGNAL O'ZI HAM TO'SIQQA AYLANADI — shu
             // aylanishning qolgan qismi uchun (izoh `guards` da).
@@ -693,7 +711,52 @@ export class SignalsService {
       this.prisma.groupSignal.count({ where }),
     ]);
 
+    const groupKeys = Array.from(
+      new Set(signals.map((s) => s.groupKey).filter((k): k is string => Boolean(k))),
+    );
+    const siblingsByKey = new Map<string, Array<{
+      id: string;
+      status: SignalStatus;
+      isDuplicate: boolean;
+      categoryId: string | null;
+      categoryName: string | null;
+      issue: { id: string; publicNo: string; status: string; groupReplySentAt: Date | null } | null;
+    }>>();
+    if (groupKeys.length > 0) {
+      const sibRows = await this.prisma.groupSignal.findMany({
+        where: { groupKey: { in: groupKeys } },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          groupKey: true,
+          status: true,
+          isDuplicate: true,
+          categoryId: true,
+          category: { select: { name: true } },
+          issue: { select: { id: true, publicNo: true, status: true, groupReplySentAt: true } },
+        },
+      });
+      for (const r of sibRows) {
+        if (!r.groupKey) continue;
+        const arr = siblingsByKey.get(r.groupKey) ?? [];
+        arr.push({
+          id: r.id,
+          status: r.status,
+          isDuplicate: r.isDuplicate,
+          categoryId: r.categoryId,
+          categoryName: r.category?.name ?? null,
+          issue: r.issue,
+        });
+        siblingsByKey.set(r.groupKey, arr);
+      }
+    }
+
     const items = signals.map((signal) => ({
+      groupKey: signal.groupKey ?? null,
+      isDuplicate: signal.isDuplicate,
+      siblings: signal.groupKey
+        ? (siblingsByKey.get(signal.groupKey) ?? []).filter((x) => x.id !== signal.id)
+        : [],
       id: signal.id,
       kind: signal.kind,
       severity: signal.severity,
@@ -876,6 +939,7 @@ export class SignalsService {
           priority: dto.priority,
           authorId: scope.userId,
           occurredAt: signal.sentAt ?? signal.createdAt,
+          signalGroupKey: signal.groupKey || (signal.chatId + ":" + signal.messageId),
           sourceMeta: {
             signalId: signal.id,
             kind: signal.kind,
@@ -901,6 +965,7 @@ export class SignalsService {
         where: { id, status: { not: SignalStatus.attached } },
         data: {
           status: SignalStatus.attached,
+          groupKey: signal.groupKey || (signal.chatId + ":" + signal.messageId),
           issueId: created.id,
           attachedBy: scope.userId,
           attachedAt: new Date(),
@@ -1014,7 +1079,82 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.dismissed signalId=${id} actor=${scope.userId} role=${scope.role}`,
     );
+    const gKey = signal.groupKey || (signal.chatId + ":" + signal.messageId);
+    void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
     return { id, status: SignalStatus.dismissed };
+  }
+
+  async duplicate(id: string, dto: DuplicateSignalDto, scope: ScopeContext) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException("Faqat tuman operatori yoki ma'mur dublikat yarata oladi");
+    }
+    const source = await this.prisma.groupSignal.findUnique({
+      where: { id },
+      include: {
+        group: { select: { chatId: true, mahalla: { select: { districtId: true } } } },
+      },
+    });
+    if (!source) throw new NotFoundException("Signal topilmadi");
+    if (!canTouchDistrict(scope, source.group.mahalla?.districtId ?? null)) {
+      throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
+    }
+    const category = await this.prisma.issueCategory.findUnique({
+      where: { id: dto.categoryId },
+      select: { id: true, name: true, isActive: true },
+    });
+    if (!category) throw new NotFoundException("Yo'nalish topilmadi");
+    if (!category.isActive) throw new BadRequestException("Yo'nalish faol emas");
+
+    const groupKey = source.groupKey || (source.chatId + ":" + source.messageId);
+    if (source.categoryId === category.id) {
+      throw new ConflictException("Signal allaqachon shu yo'nalishga tegishli");
+    }
+    const existing = await this.prisma.groupSignal.findFirst({
+      where: { groupKey, categoryId: category.id },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new ConflictException("Bu yo'nalish bo'yicha signal allaqachon yaratilgan");
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      if (!source.groupKey) {
+        await tx.groupSignal.update({ where: { id: source.id }, data: { groupKey } });
+      }
+      if (source.issueId) {
+        await tx.issue.updateMany({
+          where: { id: source.issueId, signalGroupKey: null },
+          data: { signalGroupKey: groupKey },
+        });
+      }
+      return tx.groupSignal.create({
+        data: {
+          chatId: source.chatId,
+          messageId: source.messageId,
+          groupKey,
+          isDuplicate: true,
+          kind: source.kind,
+          severity: source.severity,
+          summary: source.summary,
+          originalText: source.originalText,
+          categoryId: category.id,
+          status: SignalStatus.new,
+          senderTgId: source.senderTgId,
+          senderName: source.senderName,
+          senderUsername: source.senderUsername,
+          senderPhone: source.senderPhone,
+          sentAt: source.sentAt,
+          messageCount: source.messageCount,
+          model: source.model,
+        },
+        select: { id: true, status: true, groupKey: true, categoryId: true },
+      });
+    });
+
+    this.logger.log(
+      `[AUDIT] signal.duplicated sourceId=${id} newId=${created.id} categoryId=${category.id} actor=${scope.userId}`,
+    );
+    return { ...created, categoryName: category.name };
   }
 
   async approveDismiss(id: string, scope: ScopeContext) {
@@ -1055,6 +1195,8 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.dismiss_approved signalId=${id} actor=${scope.userId} requestedBy=${signal.dismissRequestedBy ?? "none"}`,
     );
+    const gKey = signal.groupKey || (signal.chatId + ":" + signal.messageId);
+    void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
     return { id, status: SignalStatus.dismissed };
   }
 

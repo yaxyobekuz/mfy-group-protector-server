@@ -11,6 +11,7 @@ import { SignalAiService } from "./ai/signal-ai.service";
 import {
   AttachSignalDto,
   DismissSignalDto,
+  DuplicateSignalDto,
   ListSignalsQuery,
   ReturnSignalDismissDto,
 } from "./dto/signals.dto";
@@ -105,6 +106,17 @@ export class SignalsController {
   @HttpCode(200)
   approveDismiss(@Param("id") id: string, @CurrentUser() user: RequestUser) {
     return this.signals.approveDismiss(id, toScope(user));
+  }
+
+  @Post(":id/duplicate")
+  @RequirePermissions("signals.attach")
+  @HttpCode(200)
+  duplicate(
+    @Param("id") id: string,
+    @Body() dto: DuplicateSignalDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.signals.duplicate(id, dto, toScope(user));
   }
 
   @Post(":id/dismiss/return")

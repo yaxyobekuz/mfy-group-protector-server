@@ -2,6 +2,7 @@ import { Transform, Type } from "class-transformer";
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsISO8601,
   IsInt,
   IsOptional,
@@ -45,7 +46,7 @@ export class CreateIssueDto {
 }
 
 export class ListIssuesQuery extends PaginationQuery {
-  @IsOptional() @IsEnum(IssueStatus) status?: IssueStatus;
+  @IsOptional() @IsIn([...Object.values(IssueStatus), "active"]) status?: IssueStatus | "active";
   @IsOptional() @IsEnum(IssuePriority) priority?: IssuePriority;
   @IsOptional() @IsEnum(IssueSource) source?: IssueSource;
   @IsOptional() @IsString() categoryId?: string;

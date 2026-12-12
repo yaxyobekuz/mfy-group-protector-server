@@ -22,25 +22,38 @@ import { env } from "../../../config/env.config";
 import { stripLoneSurrogates, truncate } from "../../../common/text.util";
 import { isNoiseSignal } from "./signal-noise.filter";
 
-type UtilityDomain = "power" | "gas" | "water";
+type UtilityDomain = "power" | "gas" | "water" | "waste" | "road" | "telecom";
 
-const POWER_TEXT_RE = /(?:\b(?:svet|sivet|sivot|svetka|tok|elektr|transformator|tp)\b|свет|сивет|ток|электр|трансформатор)/iu;
-const GAS_TEXT_RE = /(?:\b(?:gaz|propan|metan|gazbalon)\b|газ|пропан|метан|газбалон|балон|balon)/iu;
-const WATER_TEXT_RE = /(?:\b(?:suv|suw|quvur|kanalizatsiya|vodoprovod)\b|сув|қувур|кувур|канализация|водопровод)/iu;
+const POWER_TEXT_RE = /(?:свет|сивет|электр|трансформатор|симёғоч|симёгоч|\bток\b|\b(?:svet|sivet|sivot|svetka|tok|elektr|transformator|tp)\b)/iu;
+const METAN_ONLY_RE = /(?:метан|metan|заправка|zapravka|метанчи|очеред)/iu;
+const HOUSEHOLD_GAS_CTX_RE = /(?:дом|уй|махалла|мфй|кўча|куча|балон|баллон|хонадон|uy|mahalla|ko['\u02bb\u02bc\u2018\u2019]?cha|balon|xonadon)/iu;
+const GAS_TEXT_RE = /(?:газ\s*баллон|газ\s*балон|суюлтирилган|табиий\s*газ|(?<!метан\s)(?<!заправка\s)\bгаз\b|\bgaz\b|gaz\s*balon|suyultirilgan|tabiiy\s*gaz|газбалон|gazbalon)/iu;
+const WATER_TEXT_RE = /(?:ичимлик\s*сув|сув\s*йўқ|сув\s*йук|канализация|водопровод|ichimlik\s*suv|suv\s*yo['\u02bb\u02bc\u2018\u2019]?q|kanalizatsiya|quvur|қувур|кувур|\bсув\b|\bsuv\b|\bsuw\b)/iu;
+const WASTE_TEXT_RE = /(?:мусор|мусир|чиқинди|ахлат|тоза\s*ҳудуд|тоза\s*худуд|musor|musir|chiqindi|axlat|toza\s*hudud)/iu;
+const ROAD_TEXT_RE = /(?:асфальт|йўлларимиз|шағал|кўприк|asfalt|shag['\u02bb\u02bc\u2018\u2019]?al|ko['\u02bb\u02bc\u2018\u2019]?prik)/iu;
+const TELECOM_TEXT_RE = /(?:интернет|вайфай|wi-?fi|uztelecom|оптика|internet|optika)/iu;
 
 function detectUtilityDomains(text: string): UtilityDomain[] {
   const found: UtilityDomain[] = [];
   if (POWER_TEXT_RE.test(text)) found.push("power");
-  if (GAS_TEXT_RE.test(text)) found.push("gas");
+  if (GAS_TEXT_RE.test(text) && !(METAN_ONLY_RE.test(text) && !HOUSEHOLD_GAS_CTX_RE.test(text))) {
+    found.push("gas");
+  }
   if (WATER_TEXT_RE.test(text)) found.push("water");
+  if (WASTE_TEXT_RE.test(text)) found.push("waste");
+  if (ROAD_TEXT_RE.test(text)) found.push("road");
+  if (TELECOM_TEXT_RE.test(text)) found.push("telecom");
   return found;
 }
 
 function classifyCategoryDomain(cat: AnalyzableCategory): UtilityDomain | null {
-  const hay = `${cat.name} ${cat.parentName ?? ""} ${cat.description ?? ""}`.toLowerCase();
+  const hay = (cat.name + " " + (cat.parentName ?? "") + " " + (cat.description ?? "")).toLowerCase();
   if (/elektr|электр/.test(hay)) return "power";
-  if (/tabiiy gaz|\bgaz\b|газ/.test(hay)) return "gas";
+  if (/gaz|газ/.test(hay)) return "gas";
   if (/ichimlik suv|kanalizatsiya|сув/.test(hay)) return "water";
+  if (/chiqindi|ekologiya|toza hudud/.test(hay)) return "waste";
+  if (/avtomobil yo|yo.{0,3}l xo/.test(hay)) return "road";
+  if (/internet|aloqa|telekom/.test(hay)) return "telecom";
   return null;
 }
 
@@ -129,6 +142,7 @@ export interface AnalyzedSignal {
    * taxmini uchun tashlab yuborish eng yomon natija bo'lardi.
    */
   categoryId: string | null;
+  categoryIds: string[];
   senderTgId: string | null;
   senderName: string | null;
   sentAt: Date;
@@ -168,6 +182,7 @@ interface RawSignal {
   kind?: unknown;
   severity?: unknown;
   categoryId?: unknown;
+  categoryIds?: unknown;
   summary?: unknown;
   confidence?: unknown;
   reason?: unknown;
@@ -410,7 +425,7 @@ export class SignalAiService {
         // 24-noyabrdan beri umuman tahlil qilinmagan. Batafsil:
         // `common/text.util.ts`.
         const reply = message.replyToText
-          ? ` (javob: "${truncate(message.replyToText, 120, "")}")`
+          ? ` (↩️ Javob berilgan xabar: "${truncate(message.replyToText, 140, "")}")`
           : "";
 
         return `#${message.messageId} [${time}] ${who}${reply}: ${message.text}`;
@@ -583,8 +598,21 @@ export class SignalAiService {
      * ⚠️ `mobile-ai` da bu teskari (`null` qaytaradi) — chunki u
      * yerda taklifning O'ZI yuk, bu yerda esa signal.
      */
-    const rawCategoryId = String(raw.categoryId ?? "").trim();
-    let categoryId = validCategories.has(rawCategoryId) ? rawCategoryId : null;
+    const mergedCategoryIds: string[] = [];
+    const pushCat = (id: string | null | undefined) => {
+      if (!id) return;
+      const clean = id.trim();
+      if (!clean || !validCategories.has(clean)) return;
+      if (!mergedCategoryIds.includes(clean) && mergedCategoryIds.length < 3) {
+        mergedCategoryIds.push(clean);
+      }
+    };
+    if (Array.isArray(raw.categoryIds)) {
+      for (const item of raw.categoryIds) {
+        if (typeof item === "string") pushCat(item);
+      }
+    }
+    pushCat(typeof raw.categoryId === "string" ? raw.categoryId : null);
 
     const confidence = typeof raw.confidence === "number" ? raw.confidence : Number(raw.confidence ?? 0);
     if (!Number.isFinite(confidence) || confidence < MIN_CONFIDENCE) return null;
@@ -593,34 +621,51 @@ export class SignalAiService {
     let cleanSummary = truncate(rawSummary || text, MAX_SUMMARY);
     if (!cleanSummary) return null;
 
-    // Grounding & utility-consistency guard: prevent svet/gaz/suv swaps
     const sourceDomains = detectUtilityDomains(text);
-    if (sourceDomains.length === 1) {
-      const srcDomain = sourceDomains[0];
-      if (categoryMeta) {
-        const aiCatDomain = categoryId ? categoryMeta.byId.get(categoryId) : undefined;
-        if (aiCatDomain && aiCatDomain !== srcDomain && categoryMeta.domainToId[srcDomain]) {
-          categoryId = categoryMeta.domainToId[srcDomain]!;
+    const coreUtilities = sourceDomains.filter((d) => d === "power" || d === "gas" || d === "water");
+    if (coreUtilities.length === 1 && mergedCategoryIds.length === 1 && categoryMeta) {
+      const srcDomain = coreUtilities[0];
+      const aiDomain = categoryMeta.byId.get(mergedCategoryIds[0]);
+      if (aiDomain && (aiDomain === "power" || aiDomain === "gas" || aiDomain === "water") && aiDomain !== srcDomain) {
+        const matchedCatId = categoryMeta.domainToId[srcDomain];
+        if (matchedCatId && validCategories.has(matchedCatId)) {
+          mergedCategoryIds[0] = matchedCatId;
         }
       }
-      const summaryDomains = detectUtilityDomains(cleanSummary);
-      const hasConflictingUtility =
-        summaryDomains.length > 0 && !summaryDomains.includes(srcDomain);
-      if (hasConflictingUtility) {
-        const sanitizedSource = text.replace(/@[a-zA-Z0-9_]+/g, "").replace(/\s+/g, " ").trim();
-        cleanSummary = truncate(sanitizedSource, MAX_SUMMARY);
+      const summaryDomains = detectUtilityDomains(cleanSummary).filter((d) => d === "power" || d === "gas" || d === "water");
+      if (summaryDomains.some((d) => d !== srcDomain)) {
+        cleanSummary = truncate(text.replace(/@[a-zA-Z0-9_]+/g, "").replace(/\s+/g, " ").trim(), MAX_SUMMARY);
       }
     }
 
+    if (categoryMeta && sourceDomains.length > 0) {
+      if (mergedCategoryIds.length === 0) {
+        for (const dom of sourceDomains) {
+          pushCat(categoryMeta.domainToId[dom]);
+        }
+      } else if (sourceDomains.length >= 2) {
+        for (const dom of sourceDomains) {
+          const cid = categoryMeta.domainToId[dom];
+          if (cid && !mergedCategoryIds.includes(cid)) {
+            pushCat(cid);
+          }
+        }
+      }
+    }
+
+    const finalCategoryIds = mergedCategoryIds.slice(0, 3);
+    const categoryId = finalCategoryIds[0] ?? null;
+
     return {
       chatId: source.chatId,
-      messageId,
+      messageId: source.messageId,
       kind: kind as SignalKind,
       severity: resolvedSeverity,
-      categoryId,
       summary: cleanSummary,
       confidence,
-      reason: typeof raw.reason === "string" ? raw.reason.trim() : undefined,
+      reason: typeof raw.reason === "string" ? truncate(raw.reason.trim(), 200) : undefined,
+      categoryId,
+      categoryIds: finalCategoryIds,
       senderTgId: source.senderTgId,
       senderName: source.senderName,
       sentAt: source.sentAt,

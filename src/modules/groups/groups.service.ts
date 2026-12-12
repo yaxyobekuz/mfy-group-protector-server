@@ -133,6 +133,7 @@ export class GroupsService {
       // ⚠️ QALQONNING HAQIQIY SHARTI: `guardEnabled` ma'muriyat
       // xohishi, bu esa Telegram ruxsati. Ikkisi boshqa-boshqa.
       canDeleteMessages: dto.canDeleteMessages ?? false,
+      canPinMessages: dto.canPinMessages ?? false,
       ...(dto.memberCount !== undefined
         ? { memberCount: dto.memberCount, memberCountAt: new Date() }
         : {}),
@@ -271,6 +272,21 @@ export class GroupsService {
       dto.memberCount !== undefined
         ? { memberCount: dto.memberCount, memberCountAt: new Date() }
         : {};
+    const rights = {
+      ...(dto.status !== undefined ? { status: dto.status } : {}),
+      ...(dto.canPostMessages !== undefined
+        ? { canPostMessages: dto.canPostMessages }
+        : {}),
+      ...(dto.canInviteUsers !== undefined
+        ? { canInviteUsers: dto.canInviteUsers }
+        : {}),
+      ...(dto.canDeleteMessages !== undefined
+        ? { canDeleteMessages: dto.canDeleteMessages }
+        : {}),
+      ...(dto.canPinMessages !== undefined
+        ? { canPinMessages: dto.canPinMessages }
+        : {}),
+    };
 
     const group = await this.prisma.telegramGroup.upsert({
       where: { chatId: dto.chatId },
@@ -279,6 +295,7 @@ export class GroupsService {
         title,
         username: dto.username?.trim() || null,
         ...counted,
+        ...rights,
       },
       create: {
         chatId: dto.chatId,
@@ -286,6 +303,7 @@ export class GroupsService {
         title,
         username: dto.username?.trim() || null,
         ...counted,
+        ...rights,
       },
     });
 
@@ -451,6 +469,7 @@ export class GroupsService {
        * va bot ogohlantirish yozmagani uchun buni hech kim sezmaydi.
        */
       canDeleteMessages: group.canDeleteMessages,
+      canPinMessages: group.canPinMessages,
       /** ⚠️ `null` — "hali o'qilmagan", `0` dan BOSHQA narsa. */
       memberCount: group.memberCount,
       memberCountAt: group.memberCountAt,
@@ -685,17 +704,15 @@ export class GroupsService {
       }
 
       mahallaId = mahalla.id;
-    } else if (group.isOfficial) {
-      // ⚠️ RASMIY GURUHDAN MFY'NI OLIB TASHLASH BLOKLANADI: u
-      // kuzatuvda qolib, signallari hududsiz chiqardi.
-      throw new BadRequestException(
-        "Rasmiy guruhdan MFY ni olib tashlash mumkin emas — avval rasmiy belgisini oling",
-      );
     }
 
+    const clearOfficial = !mahallaId && group.isOfficial;
     const updated = await this.prisma.telegramGroup.update({
       where: { chatId },
-      data: { mahallaId },
+      data: {
+        mahallaId,
+        ...(clearOfficial ? { isOfficial: false, officialAt: null, officialBy: null } : {}),
+      },
       include: {
         mahalla: {
           select: { id: true, name: true, district: { select: { id: true, name: true } } },
@@ -703,7 +720,7 @@ export class GroupsService {
       },
     });
 
-    return { chatId: updated.chatId, mahalla: updated.mahalla };
+    return { chatId: updated.chatId, mahalla: updated.mahalla, isOfficial: updated.isOfficial };
   }
 
   /** Panel sarlavhasidagi sanoqlar. */

@@ -395,6 +395,7 @@ model TelegramGroup {
   /// kod joylashtirilgandan KEYIN qo'shilgan guruhlarda ishlaydi,
   /// ikkinchisi esa eskilarida — shuning uchun ikkalasi ham kerak.
   canDeleteMessages Boolean @default(false) @map("can_delete_messages")
+  canPinMessages    Boolean @default(false) @map("can_pin_messages")
 
   /// ── A'ZOLAR SONI ────────────────────────────────────────────────
   ///
@@ -621,6 +622,8 @@ model GroupSignal {
 
   /// AI nechta xabarni ko'rib shu xulosaga kelgan — qamrov.
   messageCount Int @default(1) @map("message_count")
+  groupKey    String? @map("group_key")
+  isDuplicate Boolean @default(false) @map("is_duplicate")
 
   /// Qaysi model chiqargan. Model almashganda eski signallarni ajratish
   /// uchun ("bu xulosani qaysi versiya bergan").
@@ -670,6 +673,7 @@ model GroupSignal {
   /// o'qiydi. `status` bilan BIRGA — hisobotda ikkisi deyarli har
   /// doim birga keladi ("ko'rilmagan signallar qaysi yo'nalishda").
   @@index([categoryId, status])
+  @@index([groupKey])
   @@map("group_signals")
 }
 
@@ -866,7 +870,9 @@ model Issue {
   /// ⚠️ JSON — chunki manbaga qarab maydonlar BOSHQA bo'ladi va
   /// ularning har biri uchun ustun ochish jadvalni yarmi bo'sh
   /// ustunlar bilan to'ldirardi.
-  sourceMeta Json? @map("source_meta")
+  sourceMeta       Json?     @map("source_meta")
+  signalGroupKey   String?   @map("signal_group_key")
+  groupReplySentAt DateTime? @map("group_reply_sent_at")
 
   /// ── IJRO ────────────────────────────────────────────────────────
   assigneeId String? @map("assignee_id")
@@ -964,6 +970,9 @@ model Issue {
   /// ⚠️ Panel "shubhali" filtri — indekssiz butun jadval
   /// skanerlanardi.
   @@index([isSuspicious, createdAt(sort: Desc)])
+  @@index([signalGroupKey])
+  @@index([source, occurredAt])
+  @@index([rejectPending])
   @@map("issues")
 }
 
@@ -1922,7 +1931,12 @@ model Broadcast {
   ///
   /// ⚠️ QOIDA O'CHIRILSA HAVOLA UZILADI (`SetNull`), tarqatma
   /// esa QOLADI: u — yuborilgan xabar dalili.
-  scheduleId String? @map("schedule_id")
+  scheduleId  String? @map("schedule_id")
+  categoryId  String? @map("category_id")
+  templateKey String? @map("template_key")
+  mediaType   String? @map("media_type")
+  mediaPath   String? @map("media_path")
+  mediaName   String? @map("media_name")
 
   /// Aniq ko'rsatilgan manzillar — `audience = chats` uchun.
   ///

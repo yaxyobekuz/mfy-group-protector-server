@@ -22,6 +22,8 @@ export interface BroadcastTarget {
   kind: BroadcastTargetKind;
   /** Panelda ko'rinadigan nom — jurnalga NUSXA bo'lib yoziladi. */
   title: string | null;
+  canPinMessages?: boolean;
+  mahallaName?: string | null;
 }
 
 export interface TargetFilters {
@@ -116,13 +118,20 @@ const chatTargets = async (
   const rows = await prisma.telegramGroup.findMany({
     where: {
       leftAt: null,
+      status: { notIn: ["left", "kicked"] },
       ...(filters.mahallaId
         ? { mahallaId: filters.mahallaId }
         : filters.districtId
           ? { mahalla: { districtId: filters.districtId } }
           : { mahallaId: { not: null } }),
     },
-    select: { chatId: true, title: true, type: true },
+    select: {
+      chatId: true,
+      title: true,
+      type: true,
+      canPinMessages: true,
+      mahalla: { select: { name: true } },
+    },
   });
 
   return rows
@@ -133,6 +142,8 @@ const chatTargets = async (
         ? BroadcastTargetKind.channel
         : BroadcastTargetKind.group,
       title: row.title,
+      canPinMessages: row.canPinMessages,
+      mahallaName: row.mahalla?.name ?? null,
     }));
 };
 
@@ -153,8 +164,14 @@ const explicitTargets = async (
 
   const [chats, citizens] = await Promise.all([
     prisma.telegramGroup.findMany({
-      where: { chatId: { in: chatIds }, leftAt: null },
-      select: { chatId: true, title: true, type: true },
+      where: { chatId: { in: chatIds }, leftAt: null, status: { notIn: ["left", "kicked"] } },
+      select: {
+        chatId: true,
+        title: true,
+        type: true,
+        canPinMessages: true,
+        mahalla: { select: { name: true } },
+      },
     }),
     prisma.citizen.findMany({
       where: {
@@ -175,6 +192,7 @@ const explicitTargets = async (
         ? BroadcastTargetKind.channel
         : BroadcastTargetKind.group,
       title: row.title,
+      canPinMessages: row.canPinMessages,
     });
   }
 
@@ -241,9 +259,20 @@ export const collectTargets = async (
 };
 
 /** Auditoriya hajmi — tur bo'yicha. */
-export const summarizeTargets = (targets: BroadcastTarget[]) => ({
-  citizens: targets.filter((t) => t.kind === BroadcastTargetKind.citizen).length,
-  groups: targets.filter((t) => t.kind === BroadcastTargetKind.group).length,
-  channels: targets.filter((t) => t.kind === BroadcastTargetKind.channel).length,
-  total: targets.length,
-});
+export const summarizeTargets = (targets: BroadcastTarget[]) => {
+  const chatTargetsList = targets.filter((t) => t.kind !== BroadcastTargetKind.citizen);
+  return {
+    citizens: targets.filter((t) => t.kind === BroadcastTargetKind.citizen).length,
+    groups: targets.filter((t) => t.kind === BroadcastTargetKind.group).length,
+    channels: targets.filter((t) => t.kind === BroadcastTargetKind.channel).length,
+    total: targets.length,
+    canPinCount: chatTargetsList.filter((t) => Boolean(t.canPinMessages)).length,
+    groupList: chatTargetsList.map((t) => ({
+      id: t.chatId,
+      chatId: t.chatId,
+      title: t.title,
+      mahallaName: t.mahallaName ?? null,
+      canPinMessages: Boolean(t.canPinMessages),
+    })),
+  };
+};

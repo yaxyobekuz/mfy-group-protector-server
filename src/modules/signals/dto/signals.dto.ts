@@ -50,3 +50,9 @@ export class ReturnSignalDismissDto {
   @Length(5, 2000, { message: "Izoh kamida 5 ta belgidan iborat bo'lishi kerak" })
   note!: string;
 }
+
+export class DuplicateSignalDto {
+  @IsString({ message: "Yo'nalish tanlanishi shart" })
+  @Length(1, 64)
+  categoryId!: string;
+}

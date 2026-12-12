@@ -20,6 +20,8 @@
  * HTML, qayerda yo'q" degan savol paydo bo'lardi.
  */
 
+import * as fs from "fs";
+import * as path from "path";
 import { Logger } from "@nestjs/common";
 
 import { env } from "../config/env.config";
@@ -38,6 +40,7 @@ export const escapeHtml = (value: string): string =>
 
 export interface TelegramResult {
   ok: boolean;
+  fileId?: string;
   /** Telegram tushuntirishi — panelda sabab sifatida ko'rsatiladi. */
   description?: string;
   /** `429` da Telegram necha soniya kutishni aytadi. */
@@ -196,12 +199,115 @@ export const sendMessage = (
 export const pinChatMessage = (
   chatId: string,
   messageId: number,
+  options?: { disableNotification?: boolean },
 ): Promise<TelegramResult> =>
   callTelegram("pinChatMessage", {
     chat_id: chatId,
     message_id: messageId,
-    disable_notification: true,
+    disable_notification: options?.disableNotification ?? true,
   });
+
+export type TelegramMediaType = "photo" | "video" | "document";
+
+const truncateTelegramCaption = (caption?: string): string | undefined => {
+  if (!caption) return undefined;
+  if (caption.length <= 1024) return caption;
+  let cut = caption.slice(0, 1020);
+  cut = cut.replace(/<[^>]*$/, "");
+  return `${cut}…`;
+};
+
+export const sendMedia = async (
+  chatId: string,
+  params: {
+    mediaType: TelegramMediaType;
+    mediaPath?: string | null;
+    fileId?: string | null;
+    mediaName?: string | null;
+    caption?: string;
+    options?: SendOptions;
+  },
+): Promise<TelegramResult> => {
+  if (!env.botToken) {
+    return { ok: false, description: "BOT_TOKEN sozlanmagan" };
+  }
+  const method =
+    params.mediaType === "photo"
+      ? "sendPhoto"
+      : params.mediaType === "video"
+        ? "sendVideo"
+        : "sendDocument";
+  const field = params.mediaType;
+  const caption = truncateTelegramCaption(params.caption);
+  const opts = params.options ?? {};
+  const rm = replyMarkup(opts.buttons);
+
+  if (params.fileId) {
+    return callTelegram(method, {
+      chat_id: chatId,
+      [field]: params.fileId,
+      ...(caption ? { caption, parse_mode: "HTML" } : {}),
+      ...(opts.silent ? { disable_notification: true } : {}),
+      ...(rm ? { reply_markup: rm } : {}),
+    });
+  }
+
+  if (!params.mediaPath) {
+    return { ok: false, description: "Media fayl yo'li ko'rsatilmagan" };
+  }
+
+  try {
+    const buf = await fs.promises.readFile(params.mediaPath);
+    const filename = params.mediaName?.trim() || path.basename(params.mediaPath);
+    const form = new FormData();
+    form.append("chat_id", chatId);
+    form.append(field, new Blob([buf]), filename);
+    if (caption) {
+      form.append("caption", caption);
+      form.append("parse_mode", "HTML");
+    }
+    if (opts.silent) {
+      form.append("disable_notification", "true");
+    }
+    if (rm) {
+      form.append("reply_markup", JSON.stringify(rm));
+    }
+    const response = await fetch(`${TELEGRAM_API}/bot${env.botToken}/${method}`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(60_000),
+    });
+    const body = (await response.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+      parameters?: { retry_after?: number };
+      result?: {
+        message_id?: number;
+        photo?: Array<{ file_id?: string }>;
+        video?: { file_id?: string };
+        document?: { file_id?: string };
+      };
+    } | null;
+    if (response.ok && body?.ok) {
+      const res = body.result;
+      const extractedFileId =
+        res?.photo?.[res.photo.length - 1]?.file_id ??
+        res?.video?.file_id ??
+        res?.document?.file_id;
+      return { ok: true, messageId: res?.message_id, fileId: extractedFileId };
+    }
+    const description = body?.description ?? `HTTP ${response.status}`;
+    return {
+      ok: false,
+      description,
+      retryAfter: body?.parameters?.retry_after,
+      blocked: isBlockedDescription(description),
+    };
+  } catch (error) {
+    logger.warn(`${method} xatosi: ${(error as Error).message}`);
+    return { ok: false, description: (error as Error).message };
+  }
+};
 
 /**
  * XABARNI UZATADI — "Forwarded from" sarlavhasi BILAN.

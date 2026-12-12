@@ -20,8 +20,10 @@ export interface RatingMetrics {
     resolveRate: number;
     avgResolveHours: number | null;
   };
+  overallRate: number;
   signals: {
     newCount: number;
+    dismissPending: number;
     attached: number;
     dismissed: number;
   };
@@ -67,6 +69,7 @@ interface Acc {
   resolveHoursSum: number;
   resolveHoursCount: number;
   newCount: number;
+  dismissPending: number;
   attached: number;
   dismissed: number;
 }
@@ -81,6 +84,7 @@ function emptyAcc(): Acc {
     resolveHoursSum: 0,
     resolveHoursCount: 0,
     newCount: 0,
+    dismissPending: 0,
     attached: 0,
     dismissed: 0,
   };
@@ -103,8 +107,13 @@ function toMetrics(a: Acc): RatingMetrics {
       resolveRate,
       avgResolveHours,
     },
+    overallRate:
+      a.open + a.resolved + a.newCount + a.dismissPending > 0
+        ? Math.round((a.resolved / (a.open + a.resolved + a.newCount + a.dismissPending)) * 1000) / 10
+        : 0,
     signals: {
       newCount: a.newCount,
+      dismissPending: a.dismissPending,
       attached: a.attached,
       dismissed: a.dismissed,
     },
@@ -115,8 +124,11 @@ function compareRatings(
   a: RatingMetrics & { label: string },
   b: RatingMetrics & { label: string },
 ): number {
-  if (b.issues.resolveRate !== a.issues.resolveRate) {
-    return b.issues.resolveRate - a.issues.resolveRate;
+  if (b.overallRate !== a.overallRate) {
+    return b.overallRate - a.overallRate;
+  }
+  if (a.signals.newCount !== b.signals.newCount) {
+    return a.signals.newCount - b.signals.newCount;
   }
   if (b.issues.resolved !== a.issues.resolved) {
     return b.issues.resolved - a.issues.resolved;
@@ -179,6 +191,7 @@ export class ReportsRatingsService {
           where: dateFilter ? { createdAt: dateFilter } : {},
           select: {
             status: true,
+            isDuplicate: true,
             categoryId: true,
             group: { select: { mahalla: { select: { districtId: true } } } },
           },
@@ -226,6 +239,7 @@ export class ReportsRatingsService {
       sig: (typeof allSignals)[number],
     ) => {
       if (sig.status === SignalStatus.new) acc.newCount += 1;
+      else if (sig.status === SignalStatus.dismiss_pending) acc.dismissPending += 1;
       else if (sig.status === SignalStatus.attached) acc.attached += 1;
       else if (sig.status === SignalStatus.dismissed) acc.dismissed += 1;
     };
@@ -244,7 +258,7 @@ export class ReportsRatingsService {
 
     for (const sig of allSignals) {
       const dId = sig.group?.mahalla?.districtId ?? null;
-      if (dId) {
+      if (!sig.isDuplicate && dId) {
         const dAcc = distMap.get(dId);
         if (dAcc) accumulateSignal(dAcc, sig);
       }

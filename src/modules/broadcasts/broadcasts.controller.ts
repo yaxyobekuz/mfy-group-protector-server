@@ -14,7 +14,11 @@
  * botda — `telegramId` bo'yicha topilgan xodim.
  */
 
+import { randomBytes } from "crypto";
+import * as fs from "fs";
+import * as path from "path";
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -24,11 +28,16 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { diskStorage } from "multer";
 
 import {
   BotOnly,
   CurrentUser,
+  RequireAnyPermission,
   RequirePermissions,
   type RequestUser,
 } from "../../common/decorators";
@@ -57,6 +66,11 @@ import {
 } from "./dto/schedules.dto";
 import { SchedulesService } from "./schedules.service";
 
+const BROADCAST_UPLOAD_DIR = "/var/www/e-murojaat/uploads/broadcasts";
+const PHOTO_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
+const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm"]);
+const DOC_EXTS = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".txt"]);
+
 @Controller("broadcasts")
 export class BroadcastsController {
   constructor(
@@ -65,7 +79,7 @@ export class BroadcastsController {
   ) {}
 
   @Get()
-  @RequirePermissions("broadcast.send")
+  @RequireAnyPermission("broadcast.send", "broadcast.district_remind")
   list(@CurrentUser() user: RequestUser, @Query() query: ListBroadcastsQuery) {
     return this.broadcasts.list(toScope(user), query);
   }
@@ -77,9 +91,48 @@ export class BroadcastsController {
    *
    * ⚠️ HECH NARSA YUBORMAYDI — faqat sanaydi.
    */
-  @Post("preview")
+  @Post("upload")
   @HttpCode(200)
   @RequirePermissions("broadcast.send")
+  @UseInterceptors(
+    FileInterceptor("file", {
+      storage: diskStorage({
+        destination: (_req, _file, cb) => {
+          fs.mkdirSync(BROADCAST_UPLOAD_DIR, { recursive: true });
+          cb(null, BROADCAST_UPLOAD_DIR);
+        },
+        filename: (_req, file, cb) => {
+          const ext = path.extname(file.originalname || "").toLowerCase();
+          cb(null, `${Date.now()}_${randomBytes(8).toString("hex")}${ext}`);
+        },
+      }),
+      limits: { fileSize: 50 * 1024 * 1024 },
+    }),
+  )
+  uploadMedia(@UploadedFile() file?: Express.Multer.File) {
+    if (!file) {
+      throw new BadRequestException("Fayl yuklanmadi");
+    }
+    const ext = path.extname(file.originalname || file.filename || "").toLowerCase();
+    let mediaType: "photo" | "video" | "document" | null = null;
+    if (PHOTO_EXTS.has(ext)) mediaType = "photo";
+    else if (VIDEO_EXTS.has(ext)) mediaType = "video";
+    else if (DOC_EXTS.has(ext)) mediaType = "document";
+    if (!mediaType) {
+      fs.unlink(file.path, () => undefined);
+      throw new BadRequestException("Ruxsat etilmagan fayl turi");
+    }
+    return {
+      mediaType,
+      mediaPath: file.path,
+      mediaName: file.originalname,
+      size: file.size,
+    };
+  }
+
+  @Post("preview")
+  @HttpCode(200)
+  @RequireAnyPermission("broadcast.send", "broadcast.district_remind")
   preview(@Body() dto: PreviewBroadcastDto, @CurrentUser() user: RequestUser) {
     return this.broadcasts.preview(dto, toScope(user));
   }
@@ -103,7 +156,7 @@ export class BroadcastsController {
   }
 
   @Post()
-  @RequirePermissions("broadcast.send")
+  @RequireAnyPermission("broadcast.send", "broadcast.district_remind")
   create(@Body() dto: CreateBroadcastDto, @CurrentUser() user: RequestUser) {
     return this.broadcasts.create(dto, toScope(user), "panel");
   }
@@ -176,7 +229,7 @@ export class BroadcastsController {
    * "qancha yuborildi" degan savolga javobni shu yerdan oladi.
    */
   @Get(":id")
-  @RequirePermissions("broadcast.send")
+  @RequireAnyPermission("broadcast.send", "broadcast.district_remind")
   findOne(@Param("id") id: string, @CurrentUser() user: RequestUser) {
     return this.broadcasts.findOne(id, toScope(user));
   }
@@ -190,7 +243,7 @@ export class BroadcastsController {
    * o'lik qolardi.
    */
   @Get(":id/recipients")
-  @RequirePermissions("broadcast.send")
+  @RequireAnyPermission("broadcast.send", "broadcast.district_remind")
   recipients(
     @Param("id") id: string,
     @CurrentUser() user: RequestUser,
@@ -207,7 +260,7 @@ export class BroadcastsController {
    */
   @Post(":id/cancel")
   @HttpCode(200)
-  @RequirePermissions("broadcast.send")
+  @RequireAnyPermission("broadcast.send", "broadcast.district_remind")
   cancel(@Param("id") id: string, @CurrentUser() user: RequestUser) {
     return this.broadcasts.cancel(id, toScope(user));
   }

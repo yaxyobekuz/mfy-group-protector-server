@@ -51,14 +51,18 @@ import {
   isProvinceWide,
   type ScopeContext,
 } from "../../common/scope.util";
+import * as fs from "fs";
+import * as path from "path";
 import {
   copyMessage,
   escapeHtml,
   forwardMessage,
   pinChatMessage,
+  sendMedia,
   sendMessage,
   type SendOptions,
   type TelegramButton,
+  type TelegramMediaType,
 } from "../../common/telegram";
 import { env } from "../../config/env.config";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -96,6 +100,21 @@ const PROGRESS_EVERY = 25;
 
 /** Jurnal qatorlari ham bo'laklab yoziladi. */
 const LOG_CHUNK = 200;
+const BROADCAST_UPLOAD_DIR = path.resolve("/var/www/e-murojaat/uploads/broadcasts");
+
+const hasFullBroadcastPerm = (scope: ScopeContext): boolean =>
+  scope.role === "owner" || scope.permissions.includes("broadcast.send");
+
+const validateSafeMediaPath = (mediaPath: string): string => {
+  const resolved = path.resolve(mediaPath);
+  if (!resolved.startsWith(BROADCAST_UPLOAD_DIR + path.sep)) {
+    throw new BadRequestException("Media fayl yo'li ruxsat etilmagan");
+  }
+  if (!fs.existsSync(resolved)) {
+    throw new BadRequestException("Yuklangan media fayl topilmadi");
+  }
+  return resolved;
+};
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -170,14 +189,23 @@ export class BroadcastsService implements OnModuleInit {
     fromChatId?: string;
     sourceMessageId?: string;
     buttons?: TelegramButton[];
+    mediaType?: string;
+    mediaPath?: string;
   }): void {
     if (!env.botToken) {
       throw new BadRequestException("BOT_TOKEN sozlanmagan — xabar yuborib bo'lmaydi");
     }
 
+    if (dto.mediaPath) {
+      if (!dto.mediaType || !["photo", "video", "document"].includes(dto.mediaType)) {
+        throw new BadRequestException("Media turi noto'g'ri");
+      }
+      validateSafeMediaPath(dto.mediaPath);
+    }
+
     if (dto.mode === BroadcastMode.text) {
-      if (!dto.message?.trim()) {
-        throw new BadRequestException("Xabar matni bo'sh");
+      if (!dto.message?.trim() && !dto.mediaPath) {
+        throw new BadRequestException("Xabar matni yoki media fayl bo'sh");
       }
     } else if (!dto.fromChatId || !dto.sourceMessageId) {
       throw new BadRequestException(
@@ -270,17 +298,54 @@ export class BroadcastsService implements OnModuleInit {
     },
     scope: ScopeContext,
   ) {
-    const { districtId, mahallaId } = await this.resolveScope(dto, scope);
+    const isFull = hasFullBroadcastPerm(scope);
+    let effectiveAudience = dto.audience;
+    let effectiveDistrictId = dto.districtId;
+    const chatIds = dto.chatIds ?? [];
+
+    if (!isFull) {
+      if (scope.scopeKind !== "district" || !scope.districtId) {
+        throw new ForbiddenException("Tuman qamrovi talab qilinadi");
+      }
+      effectiveDistrictId = scope.districtId;
+      if (chatIds.length > 0) {
+        await this.assertDistrictChatIds(chatIds, scope.districtId);
+        effectiveAudience = BroadcastAudience.chats;
+      } else {
+        effectiveAudience = BroadcastAudience.groups;
+      }
+    }
+
+    const { districtId, mahallaId } = await this.resolveScope(
+      { districtId: effectiveDistrictId, mahallaId: dto.mahallaId },
+      scope,
+    );
 
     const targets = await collectTargets(this.prisma, {
-      audience: dto.audience,
+      audience: effectiveAudience,
       districtId,
       mahallaId,
       activeDays: dto.activeDays ?? null,
-      chatIds: dto.chatIds ?? [],
+      chatIds,
     });
 
     return summarizeTargets(targets);
+  }
+
+  private async assertDistrictChatIds(chatIds: string[], districtId: string): Promise<void> {
+    if (chatIds.length === 0) return;
+    const groups = await this.prisma.telegramGroup.findMany({
+      where: { chatId: { in: chatIds } },
+      select: { chatId: true, mahalla: { select: { districtId: true } } },
+    });
+    const validSet = new Set(
+      groups.filter((g) => g.mahalla?.districtId === districtId).map((g) => g.chatId),
+    );
+    for (const cid of chatIds) {
+      if (!validSet.has(cid)) {
+        throw new ForbiddenException("Faqat o'z tumaningiz guruhlarini tanlashingiz mumkin");
+      }
+    }
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -288,9 +353,49 @@ export class BroadcastsService implements OnModuleInit {
   // ═══════════════════════════════════════════════════════════════
 
   async create(dto: CreateBroadcastDto, scope: ScopeContext, via: "panel" | "bot") {
+    const isFull = hasFullBroadcastPerm(scope);
+    let effectiveAudience = dto.audience;
+    let effectiveDistrictId = dto.districtId;
+    const effectiveChatIds = dto.chatIds ?? [];
+
+    if (!isFull) {
+      if (scope.scopeKind !== "district" || !scope.districtId) {
+        throw new ForbiddenException("Tuman qamrovi talab qilinadi");
+      }
+      if (dto.mediaPath || dto.mediaType) {
+        throw new ForbiddenException("Media fayl biriktirish faqat viloyat ma'muri uchun ruxsat etilgan");
+      }
+      if (!dto.categoryId?.trim()) {
+        throw new BadRequestException("Yo'nalish tanlanishi shart");
+      }
+      effectiveDistrictId = scope.districtId;
+      if (effectiveChatIds.length > 0) {
+        await this.assertDistrictChatIds(effectiveChatIds, scope.districtId);
+        effectiveAudience = BroadcastAudience.chats;
+      } else {
+        effectiveAudience = BroadcastAudience.groups;
+      }
+    }
+
+    let categoryId: string | null = null;
+    if (dto.categoryId?.trim()) {
+      const cat = await this.prisma.issueCategory.findUnique({
+        where: { id: dto.categoryId.trim() },
+        select: { id: true, isActive: true },
+      });
+      if (!cat || !cat.isActive) {
+        throw new BadRequestException("Faol yo'nalish topilmadi");
+      }
+      categoryId = cat.id;
+    }
+
+    const safeMediaPath = dto.mediaPath ? validateSafeMediaPath(dto.mediaPath) : null;
     this.assertContent(dto);
 
-    const { districtId, mahallaId } = await this.resolveScope(dto, scope);
+    const { districtId, mahallaId } = await this.resolveScope(
+      { districtId: effectiveDistrictId, mahallaId: dto.mahallaId },
+      scope,
+    );
 
     /**
      * ⚠️ O'TMISHDAGI SANA RAD ETILADI (e'lonlardagi ayni qoida):
@@ -321,22 +426,27 @@ export class BroadcastsService implements OnModuleInit {
     const broadcast = await this.prisma.broadcast.create({
       data: {
         title: dto.title?.trim() || null,
-        audience: dto.audience,
+        audience: effectiveAudience,
         mode: dto.mode,
-        text: dto.mode === BroadcastMode.text ? dto.message!.trim() : null,
+        text: dto.mode === BroadcastMode.text ? (dto.message?.trim() || null) : null,
         fromChatId: dto.fromChatId ?? null,
         sourceMessageId: dto.sourceMessageId ?? null,
         districtId,
         mahallaId,
+        categoryId,
+        templateKey: dto.templateKey?.trim() || null,
+        mediaType: safeMediaPath ? (dto.mediaType ?? null) : null,
+        mediaPath: safeMediaPath,
+        mediaName: safeMediaPath ? (dto.mediaName?.trim() || null) : null,
         activeDays:
-          dto.audience === BroadcastAudience.citizens_active
+          effectiveAudience === BroadcastAudience.citizens_active
             ? (dto.activeDays ?? 30)
             : null,
-        chatIds: dto.audience === BroadcastAudience.chats ? (dto.chatIds ?? []) : [],
+        chatIds: effectiveAudience === BroadcastAudience.chats ? effectiveChatIds : [],
         parseMode: dto.parseMode ?? BroadcastParseMode.plain,
         disablePreview: dto.disablePreview ?? true,
         silent: dto.silent ?? false,
-        pinMessage,
+        pinMessage: dto.pinMessage === true && effectiveAudience !== BroadcastAudience.citizens && effectiveAudience !== BroadcastAudience.citizens_active,
         buttons: dto.buttons?.length ? (dto.buttons as unknown as Prisma.InputJsonValue) : undefined,
         scheduledAt,
         status: scheduledAt ? BroadcastStatus.scheduled : BroadcastStatus.pending,
@@ -420,6 +530,7 @@ export class BroadcastsService implements OnModuleInit {
           ? broadcast.text
           : escapeHtml(broadcast.text);
 
+    const mediaCache: { fileId: string | null } = { fileId: null };
     let sent = 0;
     let failed = 0;
     let blocked = 0;
@@ -443,7 +554,7 @@ export class BroadcastsService implements OnModuleInit {
     for (let index = 0; index < targets.length; index += 1) {
       const target = targets[index]!;
 
-      const result = await this.deliver(broadcast, target, body, options);
+      const result = await this.deliver(broadcast, target, body, options, mediaCache);
 
       if (result.ok) sent += 1;
       else if (result.blocked) blocked += 1;
@@ -530,27 +641,46 @@ export class BroadcastsService implements OnModuleInit {
       fromChatId: string | null;
       sourceMessageId: string | null;
       pinMessage: boolean;
+      mediaType?: string | null;
+      mediaPath?: string | null;
+      mediaName?: string | null;
     },
     target: BroadcastTarget,
     body: string,
     options: SendOptions,
+    mediaCache: { fileId: string | null },
   ) {
-    const result =
-      broadcast.mode === BroadcastMode.text
-        ? await sendMessage(target.chatId, body, options)
-        : broadcast.mode === BroadcastMode.forward
-          ? await forwardMessage(
-              target.chatId,
-              broadcast.fromChatId!,
-              broadcast.sourceMessageId!,
-              options,
-            )
-          : await copyMessage(
-              target.chatId,
-              broadcast.fromChatId!,
-              broadcast.sourceMessageId!,
-              options,
-            );
+    let result;
+    if (broadcast.mode === BroadcastMode.text && broadcast.mediaType && broadcast.mediaPath) {
+      result = await sendMedia(target.chatId, {
+        mediaType: broadcast.mediaType as TelegramMediaType,
+        mediaPath: broadcast.mediaPath,
+        fileId: mediaCache.fileId,
+        mediaName: broadcast.mediaName,
+        caption: body || undefined,
+        options,
+      });
+      if (result.ok && result.fileId && !mediaCache.fileId) {
+        mediaCache.fileId = result.fileId;
+      }
+    } else {
+      result =
+        broadcast.mode === BroadcastMode.text
+          ? await sendMessage(target.chatId, body, options)
+          : broadcast.mode === BroadcastMode.forward
+            ? await forwardMessage(
+                target.chatId,
+                broadcast.fromChatId!,
+                broadcast.sourceMessageId!,
+                options,
+              )
+            : await copyMessage(
+                target.chatId,
+                broadcast.fromChatId!,
+                broadcast.sourceMessageId!,
+                options,
+              );
+    }
 
     if (
       result.ok &&
@@ -558,7 +688,11 @@ export class BroadcastsService implements OnModuleInit {
       result.messageId &&
       target.kind !== "citizen"
     ) {
-      await pinChatMessage(target.chatId, result.messageId);
+      try {
+        await pinChatMessage(target.chatId, result.messageId, { disableNotification: false });
+      } catch {
+        // Pin rights might be absent on some groups; never fail delivery.
+      }
     }
 
     return result;
@@ -709,19 +843,28 @@ export class BroadcastsService implements OnModuleInit {
       buttons: dto.buttons ?? [],
     };
 
+    const rawMsg = dto.message?.trim() ?? "";
     const body =
-      dto.mode === BroadcastMode.text
+      dto.mode === BroadcastMode.text && rawMsg
         ? dto.parseMode === BroadcastParseMode.html
-          ? dto.message!.trim()
-          : escapeHtml(dto.message!.trim())
+          ? rawMsg
+          : escapeHtml(rawMsg)
         : "";
 
     const result =
-      dto.mode === BroadcastMode.text
-        ? await sendMessage(telegramId, body, options)
-        : dto.mode === BroadcastMode.forward
-          ? await forwardMessage(telegramId, dto.fromChatId!, dto.sourceMessageId!, options)
-          : await copyMessage(telegramId, dto.fromChatId!, dto.sourceMessageId!, options);
+      dto.mode === BroadcastMode.text && dto.mediaType && dto.mediaPath
+        ? await sendMedia(telegramId, {
+            mediaType: dto.mediaType as TelegramMediaType,
+            mediaPath: validateSafeMediaPath(dto.mediaPath),
+            mediaName: dto.mediaName ?? null,
+            caption: body || undefined,
+            options,
+          })
+        : dto.mode === BroadcastMode.text
+          ? await sendMessage(telegramId, body, options)
+          : dto.mode === BroadcastMode.forward
+            ? await forwardMessage(telegramId, dto.fromChatId!, dto.sourceMessageId!, options)
+            : await copyMessage(telegramId, dto.fromChatId!, dto.sourceMessageId!, options);
 
     if (!result.ok) {
       throw new BadRequestException(
@@ -743,7 +886,11 @@ export class BroadcastsService implements OnModuleInit {
     query: ListBroadcastsQuery,
   ): Promise<Paginated<unknown>> {
     const where = {
-      ...(isProvinceWide(scope) ? {} : districtScopeWhere(scope)),
+      ...(!hasFullBroadcastPerm(scope)
+        ? { districtId: scope.districtId ?? "__none__" }
+        : isProvinceWide(scope)
+          ? {}
+          : districtScopeWhere(scope)),
       ...(query.status ? { status: query.status } : {}),
       ...(query.audience ? { audience: query.audience } : {}),
     };
@@ -784,6 +931,10 @@ export class BroadcastsService implements OnModuleInit {
     disablePreview: true,
     silent: true,
     pinMessage: true,
+    categoryId: true,
+    templateKey: true,
+    mediaType: true,
+    mediaName: true,
     buttons: true,
     scheduledAt: true,
     cancelledAt: true,

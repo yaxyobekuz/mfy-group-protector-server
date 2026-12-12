@@ -15,7 +15,7 @@ import {
 import { Reflector } from "@nestjs/core";
 import type { Request } from "express";
 
-import { PERMISSIONS_KEY, type RequestUser } from "../decorators";
+import { ANY_PERMISSIONS_KEY, PERMISSIONS_KEY, type RequestUser } from "../decorators";
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -26,10 +26,14 @@ export class PermissionsGuard implements CanActivate {
       PERMISSIONS_KEY,
       [context.getHandler(), context.getClass()],
     );
+    const anyRequired = this.reflector.getAllAndOverride<string[] | undefined>(
+      ANY_PERMISSIONS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
     // Ruxsat e'lon qilinmagan — faqat token yetarli (`JwtAuthGuard`
     // allaqachon tekshirdi).
-    if (!required || required.length === 0) return true;
+    if ((!required || required.length === 0) && (!anyRequired || anyRequired.length === 0)) return true;
 
     const request = context.switchToHttp().getRequest<Request & { user?: RequestUser }>();
     const user = request.user;
@@ -49,14 +53,18 @@ export class PermissionsGuard implements CanActivate {
 
     // ⚠️ HAMMASI kerak (AND), bittasi emas — `@RequirePermissions()`
     // izohiga qara.
-    const missing = required.filter((key) => !user.permissions.includes(key));
+    if (required && required.length > 0) {
+      const missing = required.filter((key) => !user.permissions.includes(key));
+      if (missing.length > 0) {
+        throw new ForbiddenException(`Ruxsat yetarli emas: ${missing.join(", ")}`);
+      }
+    }
 
-    if (missing.length > 0) {
-      // ⚠️ QAYSI RUXSAT YETMAYOTGANI AYTILADI: bu ichki panel va
-      // xodim "nima uchun kira olmadim" degan savolga javob olishi
-      // kerak. Tashqi API'da bu ma'lumot oshkor bo'lardi, lekin bu
-      // yerda so'rov egasi allaqachon tizimga kirgan odam.
-      throw new ForbiddenException(`Ruxsat yetarli emas: ${missing.join(", ")}`);
+    if (anyRequired && anyRequired.length > 0) {
+      const hasAny = anyRequired.some((key) => user.permissions.includes(key));
+      if (!hasAny) {
+        throw new ForbiddenException(`Ruxsat yetarli emas: ${anyRequired.join(" yoki ")}`);
+      }
     }
 
     return true;

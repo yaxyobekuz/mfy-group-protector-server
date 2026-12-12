@@ -5,6 +5,7 @@ import { ReportsService } from "./reports.service";
 import { ReportsExportService } from "./reports-export.service";
 import { ReportsCoverageService } from "./reports-coverage.service";
 import { ReportsSvodService } from "./reports-svod.service";
+import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
 
@@ -15,6 +16,7 @@ import { ReportsRatingsService } from "./reports-ratings.service";
     ReportsExportService,
     ReportsCoverageService,
     ReportsSvodService,
+    ReportsAxborotService,
     ReportsBreakdownService,
     ReportsRatingsService,
   ],

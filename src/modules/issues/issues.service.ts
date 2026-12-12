@@ -19,6 +19,7 @@
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -36,7 +37,7 @@ import { paginate, type Paginated } from "../../common/dto/pagination.dto";
 import { POINTS } from "../../common/points";
 import {
   IssueSource,
-  IssueStatus,
+  IssueStatus, SignalStatus,
   type IssuePriority,
   type Prisma,
 } from "@prisma/client";
@@ -93,6 +94,7 @@ export class IssuesService {
       authorId: string;
       citizenId?: string | null;
       occurredAt?: Date | null;
+      signalGroupKey?: string | null;
       sourceMeta: Prisma.InputJsonValue;
     },
   ) {
@@ -131,6 +133,7 @@ export class IssuesService {
         authorId: input.authorId,
         ...(input.citizenId ? { citizenId: input.citizenId } : {}),
         ...(input.occurredAt ? { occurredAt: input.occurredAt } : {}),
+        ...(input.signalGroupKey ? { signalGroupKey: input.signalGroupKey } : {}),
         sourceMeta: input.sourceMeta,
         ...(auto
           ? { assigneeId: auto.assigneeId, dueAt: auto.dueAt, dueSource: "rule" }
@@ -219,7 +222,11 @@ export class IssuesService {
       and.push(scopeClause);
     }
 
-    if (query.status) and.push({ status: query.status });
+    if (query.status === "active") {
+      and.push({ status: { in: [IssueStatus.new, IssueStatus.in_progress] } });
+    } else if (query.status) {
+      and.push({ status: query.status });
+    }
     if (query.priority) and.push({ priority: query.priority });
     if (query.source) and.push({ source: query.source });
     if (query.categoryId) and.push({ categoryId: query.categoryId });
@@ -379,7 +386,7 @@ export class IssuesService {
           orderBy: { createdAt: "asc" },
         },
         signal: {
-          select: { id: true, kind: true, severity: true, senderName: true, sentAt: true },
+          select: { id: true, kind: true, severity: true, senderName: true, sentAt: true, groupKey: true },
         },
         comments: {
           orderBy: { createdAt: "asc" },
@@ -392,9 +399,75 @@ export class IssuesService {
     });
     if (!issue) throw new NotFoundException("Muammo topilmadi");
 
-    this.assertScope(scope, issue.mahalla?.district.id ?? null, issue.mahallaId);
+    if (!canTouchDistrict(scope, issue.mahalla?.district?.id ?? null)) {
+      throw new ForbiddenException("Bu muammo sizning hududingizga tegishli emas");
+    }
 
-    return issue;
+    const effectiveGroupKey = issue.signalGroupKey ?? issue.signal?.groupKey ?? null;
+    let siblingIssues: Array<{
+      id: string;
+      publicNo: string;
+      status: IssueStatus;
+      categoryName: string;
+      organizationName: string;
+      resolvedAt: Date | null;
+      groupReplySentAt: Date | null;
+    }> = [];
+    let openSiblingSignals: Array<{
+      id: string;
+      status: SignalStatus;
+      categoryName: string | null;
+    }> = [];
+
+    if (effectiveGroupKey) {
+      const [sibIss, sibSigs] = await Promise.all([
+        this.prisma.issue.findMany({
+          where: { signalGroupKey: effectiveGroupKey },
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            publicNo: true,
+            status: true,
+            reviewedAt: true,
+            groupReplySentAt: true,
+            category: { select: { name: true, orgName: true } },
+          },
+        }),
+        this.prisma.groupSignal.findMany({
+          where: {
+            groupKey: effectiveGroupKey,
+            status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] },
+          },
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            status: true,
+            category: { select: { name: true } },
+          },
+        }),
+      ]);
+      siblingIssues = sibIss.map((s) => ({
+        id: s.id,
+        publicNo: s.publicNo,
+        status: s.status,
+        categoryName: s.category.name,
+        organizationName: s.category.orgName ?? s.category.name,
+        resolvedAt: s.reviewedAt,
+        groupReplySentAt: s.groupReplySentAt,
+      }));
+      openSiblingSignals = sibSigs.map((s) => ({
+        id: s.id,
+        status: s.status,
+        categoryName: s.category?.name ?? null,
+      }));
+    }
+
+    return {
+      ...issue,
+      signalGroupKey: effectiveGroupKey,
+      siblingIssues,
+      openSiblingSignals,
+    };
   }
 
   async getStats(scope: ScopeContext, query: Partial<ListIssuesQuery> = {}) {
@@ -409,16 +482,16 @@ export class IssuesService {
     const [byStatus, overdue, unmapped, rejectPending] = await Promise.all([
       this.prisma.issue.groupBy({
         by: ["status"],
-        where,
+        where: whereWithoutStatus,
         _count: { _all: true },
       }),
       this.prisma.issue.count({
         where: {
-          AND: [where, { dueAt: { lt: new Date() }, status: { notIn: CLOSED_STATUSES } }],
+          AND: [whereWithoutStatus, { dueAt: { lt: new Date() }, status: { notIn: CLOSED_STATUSES } }],
         },
       }),
       this.prisma.issue.count({
-        where: { AND: [where, { mahallaId: null }] },
+        where: { AND: [whereWithoutStatus, { mahallaId: null }] },
       }),
       this.prisma.issue.count({
         where: {
@@ -762,7 +835,37 @@ export class IssuesService {
           ? meta.messageId
           : null;
       const senderName = typeof meta?.senderName === "string" ? meta.senderName : "Fuqaro";
-      if (groupChatId && messageId) {
+      let waitingForSiblings = false;
+      let pendingCount = 0;
+      const gKey = issue.signalGroupKey;
+      if (gKey) {
+        const [sibIssues, openSigs] = await Promise.all([
+          this.prisma.issue.findMany({
+            where: { signalGroupKey: gKey, status: { not: IssueStatus.rejected } },
+            select: { id: true, status: true },
+          }),
+          this.prisma.groupSignal.count({
+            where: { groupKey: gKey, status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] } },
+          }),
+        ]);
+        if (sibIssues.length > 1 || openSigs > 0) {
+          const combinedRes = await this.maybeSendCombinedGroupReply(gKey, false);
+          if (!combinedRes.sent && !combinedRes.alreadySent) {
+            waitingForSiblings = true;
+            pendingCount = combinedRes.pendingCount ?? 0;
+          }
+        } else if (groupChatId && messageId) {
+          await this.notify.sendSignalGroupResolution({
+            chatId: groupChatId,
+            replyToMessageId: messageId,
+            senderName,
+            organizationName: issue.category.orgName ?? issue.category.name,
+            resolution: resolutionText,
+            botUsername: "e_murojaat_bot",
+          });
+          await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
+        }
+      } else if (groupChatId && messageId) {
         await this.notify.sendSignalGroupResolution({
           chatId: groupChatId,
           replyToMessageId: messageId,
@@ -771,6 +874,11 @@ export class IssuesService {
           resolution: resolutionText,
           botUsername: "e_murojaat_bot",
         });
+        await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
+      }
+      if (waitingForSiblings) {
+        (updated as Record<string, unknown>).waitingForSiblings = true;
+        (updated as Record<string, unknown>).pendingCount = pendingCount;
       }
       if (issue.citizen?.telegramId) {
         await this.notify.sendResolution({
@@ -802,7 +910,122 @@ export class IssuesService {
 
     await this.closeDuplicates(id, dto, scope, updated.publicNo);
 
+    if (dto.rejected && issue.source === IssueSource.signal && issue.signalGroupKey) {
+      void this.maybeSendCombinedGroupReply(issue.signalGroupKey, false).catch(() => undefined);
+    }
+
     return updated;
+  }
+
+  async maybeSendCombinedGroupReply(
+    signalGroupKey: string,
+    force = false,
+  ): Promise<{ sent: boolean; alreadySent?: boolean; pendingCount?: number; count?: number }> {
+    const [siblingIssues, openSiblingSignals] = await Promise.all([
+      this.prisma.issue.findMany({
+        where: { signalGroupKey, status: { not: IssueStatus.rejected } },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          status: true,
+          resolution: true,
+          sourceMeta: true,
+          groupReplySentAt: true,
+          category: { select: { name: true, orgName: true } },
+        },
+      }),
+      this.prisma.groupSignal.count({
+        where: {
+          groupKey: signalGroupKey,
+          status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] },
+        },
+      }),
+    ]);
+
+    const resolvedSiblings = siblingIssues.filter((s) => s.status === IssueStatus.resolved);
+    if (!force) {
+      const pendingIssues = siblingIssues.filter((s) => s.status !== IssueStatus.resolved).length;
+      const pendingTotal = pendingIssues + openSiblingSignals;
+      if (resolvedSiblings.length === 0 || pendingTotal > 0) {
+        return { sent: false, pendingCount: pendingTotal };
+      }
+    } else if (resolvedSiblings.length === 0) {
+      throw new BadRequestException("Guruhga yuborish uchun kamida bitta hal qilingan murojaat bo'lishi kerak");
+    }
+
+    const now = new Date();
+    const claimed = await this.prisma.issue.updateMany({
+      where: {
+        signalGroupKey,
+        groupReplySentAt: null,
+        ...(force ? { status: IssueStatus.resolved } : { status: { not: IssueStatus.rejected } }),
+      },
+      data: { groupReplySentAt: now },
+    });
+    if (claimed.count === 0) return { sent: false, alreadySent: true };
+
+    const firstMeta = resolvedSiblings.find((s) => s.sourceMeta && typeof s.sourceMeta === "object")?.sourceMeta as Record<string, unknown> | undefined;
+    const chatId = typeof firstMeta?.groupChatId === "string" ? firstMeta.groupChatId : null;
+    const msgId = typeof firstMeta?.messageId === "string" || typeof firstMeta?.messageId === "number" ? firstMeta.messageId : null;
+    const senderName = typeof firstMeta?.senderName === "string" ? firstMeta.senderName : "Fuqaro";
+
+    if (chatId && msgId) {
+      await this.notify.sendCombinedSignalGroupResolution({
+        chatId,
+        replyToMessageId: msgId,
+        senderName,
+        entries: resolvedSiblings.map((s) => ({
+          organizationName: s.category.orgName ?? s.category.name,
+          resolution: s.resolution?.trim() || "Murojaat hal qilindi",
+        })),
+        botUsername: "e_murojaat_bot",
+      });
+    }
+    return { sent: true, count: resolvedSiblings.length };
+  }
+
+  async sendGroupReply(id: string, scope: ScopeContext) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException("Faqat tuman operatori yoki ma'mur guruhga javob yubora oladi");
+    }
+    const issue = await this.loadForWrite(id, scope);
+    if (issue.source !== IssueSource.signal) {
+      throw new BadRequestException("Bu murojaat Telegram guruh signalidan yaratilmagan");
+    }
+    if (issue.groupReplySentAt) {
+      throw new ConflictException("Guruhga javob allaqachon yuborilgan");
+    }
+    if (issue.signalGroupKey) {
+      const res = await this.maybeSendCombinedGroupReply(issue.signalGroupKey, true);
+      if (res.alreadySent) {
+        throw new ConflictException("Guruhga javob allaqachon yuborilgan");
+      }
+      this.logger.log(`[AUDIT] issue.group_reply_forced issueId=${id} actor=${scope.userId} count=${res.count ?? 1}`);
+      return { sent: true, count: res.count ?? 1 };
+    }
+    if (issue.status !== IssueStatus.resolved) {
+      throw new BadRequestException("Guruhga javob yuborish uchun murojaat avval hal qilinishi kerak");
+    }
+    const meta = issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+      ? (issue.sourceMeta as Record<string, unknown>)
+      : null;
+    const groupChatId = typeof meta?.groupChatId === "string" ? meta.groupChatId : null;
+    const messageId = typeof meta?.messageId === "string" || typeof meta?.messageId === "number" ? meta.messageId : null;
+    const senderName = typeof meta?.senderName === "string" ? meta.senderName : "Fuqaro";
+    if (!groupChatId || !messageId) {
+      throw new BadRequestException("Guruh xabari ma'lumotlari topilmadi");
+    }
+    await this.notify.sendSignalGroupResolution({
+      chatId: groupChatId,
+      replyToMessageId: messageId,
+      senderName,
+      organizationName: issue.category.orgName ?? issue.category.name,
+      resolution: issue.resolution?.trim() || "Murojaat hal qilindi",
+      botUsername: "e_murojaat_bot",
+    });
+    await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
+    this.logger.log(`[AUDIT] issue.group_reply_forced issueId=${id} actor=${scope.userId} count=1`);
+    return { sent: true, count: 1 };
   }
 
   async approveReject(id: string, scope: ScopeContext) {
@@ -854,6 +1077,10 @@ export class IssuesService {
       resolution: reason,
       rejected: true,
     });
+
+    if (issue.source === IssueSource.signal && issue.signalGroupKey) {
+      void this.maybeSendCombinedGroupReply(issue.signalGroupKey, false).catch(() => undefined);
+    }
 
     await this.closeDuplicates(
       id,
@@ -1090,6 +1317,9 @@ export class IssuesService {
         rejectRequestedBy: true,
         source: true,
         sourceMeta: true,
+        signalGroupKey: true,
+        groupReplySentAt: true,
+        resolution: true,
         categoryId: true,
         dueAt: true,
         dueSource: true,
@@ -1174,14 +1404,10 @@ export class IssuesService {
    * takrorlanib ketardi.
    */
   async nextPublicNo(client: TxClient | PrismaService): Promise<string> {
-    const last = await client.issue.findFirst({
-      orderBy: { publicNo: "desc" },
-      select: { publicNo: true },
-    });
-
-    const lastNumber = last ? Number.parseInt(last.publicNo.replace(/\D/g, ""), 10) : 0;
-    const next = Number.isNaN(lastNumber) ? 1 : lastNumber + 1;
-
+    const rows = await client.$queryRaw<Array<{ val: bigint | number | string }>>`
+      SELECT nextval('issue_public_no_seq') AS val
+    `;
+    const next = Number(rows[0]?.val ?? 1);
     return `MFY-${String(next).padStart(6, "0")}`;
   }
 }

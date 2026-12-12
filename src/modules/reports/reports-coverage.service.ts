@@ -126,6 +126,9 @@ export interface CoverageRow {
    */
   channelOnly: number;
 
+  /** Pin huquqi bor guruhlar soni. */
+  canPinCount: number;
+
   /** Qoplanganlik ulushi (%) — `covered / mahallaTotal`. */
   coverageRate: number | null;
 }
@@ -149,6 +152,7 @@ export interface CoverageChatDetail {
   title: string;
   status: string;
   canDeleteMessages: boolean;
+  canPinMessages: boolean;
   guardEnabled: boolean;
   memberCount: number | null;
   isChannel: boolean;
@@ -200,6 +204,7 @@ export interface CoverageReport {
     notAdmin: number;
     adminNoDelete: number;
     channelOnly: number;
+    canPinCount: number;
     coverageRate: number | null;
   };
 }
@@ -274,6 +279,7 @@ export class ReportsCoverageService {
           type: true,
           chatId: true,
           canDeleteMessages: true,
+          canPinMessages: true,
           guardEnabled: true,
           memberCount: true,
           // ⚠️ `title` MFY KESIMI UCHUN — "bot yo'q" qatorida
@@ -298,6 +304,7 @@ export class ReportsCoverageService {
         present: boolean;
         admin: boolean;
         canDelete: boolean;
+        canPinCount: number;
         /** MFY ga biriktirilgan chatlar nomi — MFY kesimi uchun. */
         chats: string[];
         chatDetails: CoverageChatDetail[];
@@ -342,6 +349,9 @@ export class ReportsCoverageService {
         canDelete:
           (current?.canDelete ?? false) ||
           (guardable && admin && group.canDeleteMessages),
+        canPinCount:
+          (current?.canPinCount ?? 0) +
+          (present && guardable && group.canPinMessages ? 1 : 0),
         guardable: (current?.guardable ?? false) || guardable,
         /**
          * ⚠️ CHIQARIB YUBORILGAN CHAT HAM RO'YXATDA QOLADI: "bot
@@ -357,6 +367,7 @@ export class ReportsCoverageService {
             title: group.title,
             status: group.status,
             canDeleteMessages: group.canDeleteMessages,
+            canPinMessages: group.canPinMessages,
             guardEnabled: group.guardEnabled,
             memberCount: group.memberCount ?? null,
             isChannel: !guardApplies(group.type),
@@ -382,6 +393,7 @@ export class ReportsCoverageService {
       let notAdmin = 0;
       let adminNoDelete = 0;
       let channelOnly = 0;
+      let canPinCount = 0;
 
       for (const mahalla of own) {
         const state = byMahalla.get(mahalla.id);
@@ -389,6 +401,7 @@ export class ReportsCoverageService {
         if (!state?.present) continue;
 
         covered += 1;
+        canPinCount += state.canPinCount;
 
         /**
          * ⚠️ FAQAT KANAL BILAN QOPLANGAN MFY QALQON USTUNLARIDAN
@@ -419,6 +432,7 @@ export class ReportsCoverageService {
         notAdmin,
         adminNoDelete,
         channelOnly,
+        canPinCount,
         /**
          * ⚠️ MFY SI YO'Q TUMANDA `null`, `0` EMAS: nol "qamrov
          * yo'q" degan ma'noni berib, tuman eng yomon ko'rinardi —
@@ -438,6 +452,7 @@ export class ReportsCoverageService {
         notAdmin: sum.notAdmin + row.notAdmin,
         adminNoDelete: sum.adminNoDelete + row.adminNoDelete,
         channelOnly: sum.channelOnly + row.channelOnly,
+        canPinCount: sum.canPinCount + row.canPinCount,
         coverageRate: null as number | null,
       }),
       {
@@ -447,6 +462,7 @@ export class ReportsCoverageService {
         notAdmin: 0,
         adminNoDelete: 0,
         channelOnly: 0,
+        canPinCount: 0,
         coverageRate: null as number | null,
       },
     );

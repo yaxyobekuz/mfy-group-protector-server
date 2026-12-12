@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsISO8601,
   IsOptional,
@@ -48,7 +49,7 @@ export class BroadcastContentDto {
   /** Panel ro'yxatidagi nom — ixtiyoriy. */
   @IsOptional() @IsString() @MaxLength(120) title?: string;
 
-  @IsOptional() @IsString() @Length(3, 4000) message?: string;
+  @IsOptional() @IsString() @MaxLength(4000) message?: string;
 
   @IsOptional() @IsString() @MaxLength(64) fromChatId?: string;
   @IsOptional() @IsString() @MaxLength(64) sourceMessageId?: string;
@@ -77,6 +78,11 @@ export class BroadcastContentDto {
   @IsOptional() @IsBoolean() disablePreview?: boolean;
   @IsOptional() @IsBoolean() silent?: boolean;
   @IsOptional() @IsBoolean() pinMessage?: boolean;
+  @IsOptional() @IsString() @MaxLength(64) categoryId?: string;
+  @IsOptional() @IsString() @MaxLength(64) templateKey?: string;
+  @IsOptional() @IsIn(["photo", "video", "document"]) mediaType?: "photo" | "video" | "document";
+  @IsOptional() @IsString() @MaxLength(512) mediaPath?: string;
+  @IsOptional() @IsString() @MaxLength(255) mediaName?: string;
 
   /**
    * ⚠️ UCHTADAN KO'P TUGMA QO'YILMAYDI: ular bitta ustunda

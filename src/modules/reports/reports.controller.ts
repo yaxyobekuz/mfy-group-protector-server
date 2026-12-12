@@ -12,6 +12,7 @@ import { ReportsService } from "./reports.service";
 import { ReportsExportService } from "./reports-export.service";
 import { ReportsCoverageService } from "./reports-coverage.service";
 import { ReportsSvodService } from "./reports-svod.service";
+import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
 import { DailyQuery, ReportQuery, SvodQuery } from "./dto/reports.dto";
@@ -23,6 +24,7 @@ export class ReportsController {
     private readonly exporter: ReportsExportService,
     private readonly coverage: ReportsCoverageService,
     private readonly svodService: ReportsSvodService,
+    private readonly axborotService: ReportsAxborotService,
     private readonly breakdownService: ReportsBreakdownService,
     private readonly ratingsService: ReportsRatingsService,
   ) {}
@@ -212,8 +214,25 @@ export class ReportsController {
     @Res() response: Response,
   ): Promise<void> {
     this.svodService.assertAllowed(user);
-    const { filename, file } = await this.svodService.generate(query);
+    const { filename, file } = await this.svodService.generate(query, user);
     this.sendFile(response, filename, file);
+  }
+
+  @Get("axborot.docx")
+  async axborot(
+    @CurrentUser() user: RequestUser,
+    @Query() query: SvodQuery,
+    @Res() response: Response,
+  ): Promise<void> {
+    this.svodService.assertFullAllowed(user);
+    const { filename, file } = await this.axborotService.generate(query);
+    response.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    response.setHeader("Content-Length", file.length);
+    response.end(file);
   }
 
   @Get("export/:kind")

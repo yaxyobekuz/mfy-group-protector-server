@@ -1,9 +1,13 @@
-import { BadRequestException, ForbiddenException, Injectable } from "@nestjs/common";
-import { IssueStatus, SignalSeverity, SignalStatus } from "@prisma/client";
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+} from "@nestjs/common";
 import ExcelJS from "exceljs";
+import { IssueStatus, SignalSeverity, SignalStatus } from "@prisma/client";
 
-import type { RequestUser } from "../../common/decorators";
 import { PrismaService } from "../../prisma/prisma.service";
+import type { RequestUser } from "../../common/decorators";
 import type { ExportResult } from "./reports-export.service";
 import type { SvodQuery } from "./dto/reports.dto";
 
@@ -43,99 +47,171 @@ const STATUS_UZ: Record<IssueStatus, string> = {
   rejected: "Rad etildi",
 };
 
-interface MetricsBucket {
+const SEVERITY_UZ: Record<SignalSeverity, string> = {
+  high: "Yuqori",
+  normal: "O'rta",
+  low: "Past",
+};
+
+export interface MetricsBucket {
   issuesTotal: number;
-  issuesResolved: number;
-  issuesOpen: number;
+  issuesActive: number;
   issuesOverdue: number;
+  issuesResolved: number;
   issuesRejected: number;
   issuesRejectPending: number;
   signalsTotal: number;
   signalsNew: number;
+  signalsPending: number;
   signalsHigh: number;
   signalsAttached: number;
-  signalsDismissPending: number;
   signalsDismissed: number;
 }
 
-const emptyBucket = (): MetricsBucket => ({
+export const emptyBucket = (): MetricsBucket => ({
   issuesTotal: 0,
-  issuesResolved: 0,
-  issuesOpen: 0,
+  issuesActive: 0,
   issuesOverdue: 0,
+  issuesResolved: 0,
   issuesRejected: 0,
   issuesRejectPending: 0,
   signalsTotal: 0,
   signalsNew: 0,
+  signalsPending: 0,
   signalsHigh: 0,
   signalsAttached: 0,
-  signalsDismissPending: 0,
   signalsDismissed: 0,
 });
 
-const resolveRateOf = (b: MetricsBucket): number => {
-  const denom = b.issuesTotal - b.issuesRejected;
+export const issueRateOf = (b: MetricsBucket): number => {
+  const denom = b.issuesActive + b.issuesResolved;
   return denom > 0 ? b.issuesResolved / denom : 0;
+};
+
+export const overallRateOf = (b: MetricsBucket): number => {
+  const denom = b.issuesActive + b.issuesResolved + b.signalsNew + b.signalsPending;
+  return denom > 0 ? b.issuesResolved / denom : 0;
+};
+
+const compareHonest = (
+  a: { name: string; b: MetricsBucket },
+  b: { name: string; b: MetricsBucket },
+): number => {
+  const rateDiff = overallRateOf(b.b) - overallRateOf(a.b);
+  if (Math.abs(rateDiff) > 1e-9) return rateDiff;
+  if (a.b.signalsNew !== b.b.signalsNew) return a.b.signalsNew - b.b.signalsNew;
+  if (b.b.issuesResolved !== a.b.issuesResolved) return b.b.issuesResolved - a.b.issuesResolved;
+  return a.name.localeCompare(b.name, "uz");
 };
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
 
-const formatTashkentDate = (d: Date): string => {
+export const formatTashkentDate = (d: Date): string => {
   const t = new Date(d.getTime() + TASHKENT_OFFSET_MS);
   return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(t.getUTCDate())}`;
 };
 
-const formatTashkentDateTime = (d: Date): string => {
+export const formatTashkentDateTime = (d: Date): string => {
   const t = new Date(d.getTime() + TASHKENT_OFFSET_MS);
   return `${pad2(t.getUTCDate())}.${pad2(t.getUTCMonth() + 1)}.${t.getUTCFullYear()} ${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`;
 };
 
-const parseBound = (raw: string | undefined, endOfDay: boolean): Date | undefined => {
-  if (!raw?.trim()) return undefined;
+export const parseBound = (raw: string | undefined, endOfDay: boolean): Date | undefined => {
+  if (!raw) return undefined;
   const trimmed = raw.trim();
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
-    ? new Date(`${trimmed}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}+05:00`)
-    : new Date(trimmed);
+  if (!trimmed) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const suffix = endOfDay ? "T23:59:59.999+05:00" : "T00:00:00.000+05:00";
+    const parsed = new Date(trimmed + suffix);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException("Sana formati noto'g'ri (YYYY-MM-DD)");
+    }
+    return parsed;
+  }
+  const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) {
     throw new BadRequestException("Sana formati noto'g'ri (YYYY-MM-DD)");
   }
   return parsed;
 };
 
-const colLetter = (index1: number): string => {
-  let n = index1;
-  let out = "";
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    out = String.fromCharCode(65 + rem) + out;
-    n = Math.floor((n - 1) / 26);
+const slugify = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "") || "tuman";
+
+function addIssueToBucket(
+  bucket: MetricsBucket,
+  issue: { status: IssueStatus; dueAt: Date | null; rejectPending: boolean },
+  nowMs: number,
+): void {
+  bucket.issuesTotal += 1;
+  if (issue.status === IssueStatus.resolved) {
+    bucket.issuesResolved += 1;
+  } else if (issue.status === IssueStatus.rejected) {
+    bucket.issuesRejected += 1;
+  } else {
+    bucket.issuesActive += 1;
+    if (issue.dueAt && issue.dueAt.getTime() < nowMs) bucket.issuesOverdue += 1;
+    if (issue.rejectPending) bucket.issuesRejectPending += 1;
   }
-  return out;
-};
+}
+
+function addSignalToBucket(
+  bucket: MetricsBucket,
+  sig: { status: SignalStatus; severity: SignalSeverity },
+): void {
+  bucket.signalsTotal += 1;
+  if (sig.status === SignalStatus.new) bucket.signalsNew += 1;
+  else if (sig.status === SignalStatus.dismiss_pending) bucket.signalsPending += 1;
+  else if (sig.status === SignalStatus.attached) bucket.signalsAttached += 1;
+  else if (sig.status === SignalStatus.dismissed) bucket.signalsDismissed += 1;
+  if (sig.severity === SignalSeverity.high) bucket.signalsHigh += 1;
+}
 
 @Injectable()
 export class ReportsSvodService {
   constructor(private readonly prisma: PrismaService) {}
 
-  assertAllowed(user: RequestUser): void {
+  isFullSvodUser(user: RequestUser): boolean {
     const allowed = (process.env.SVOD_ALLOWED_USERNAMES ?? "owner,x_user")
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     const uname = (user.username ?? "").trim().toLowerCase();
-    if (user.role === "owner" || allowed.includes(uname)) {
-      return;
-    }
+    return user.role === "owner" || allowed.includes(uname);
+  }
+
+  isDistrictOperator(user: RequestUser): boolean {
+    return (
+      user.role === "operator" &&
+      user.scopeKind === "district" &&
+      Boolean(user.districtId)
+    );
+  }
+
+  assertFullAllowed(user: RequestUser): void {
+    if (this.isFullSvodUser(user)) return;
+    throw new ForbiddenException("Axborot hisobotini yuklab olish huquqi yo'q");
+  }
+
+  assertAllowed(user: RequestUser): void {
+    if (this.isFullSvodUser(user) || this.isDistrictOperator(user)) return;
     throw new ForbiddenException("Svod hisobotini yuklab olish huquqi yo'q");
   }
 
-  async generate(query: SvodQuery): Promise<ExportResult> {
+  async generate(query: SvodQuery, user: RequestUser): Promise<ExportResult> {
+    this.assertAllowed(user);
+    if (this.isFullSvodUser(user)) {
+      return this.generateProvince(query);
+    }
+    return this.generateDistrict(query, user.districtId!);
+  }
+
+  private buildPeriod(query: SvodQuery) {
     const fromDate = parseBound(query.from, false);
     const toDate = parseBound(query.to, true);
-    if (fromDate && toDate && fromDate > toDate) {
-      throw new BadRequestException("Boshlanish sanasi tugash sanasidan katta bo'lmasligi kerak");
-    }
-
     const createdAtFilter =
       fromDate || toDate
         ? {
@@ -143,7 +219,6 @@ export class ReportsSvodService {
             ...(toDate ? { lte: toDate } : {}),
           }
         : undefined;
-
     const now = new Date();
     const periodLabel =
       query.from && query.to
@@ -154,6 +229,12 @@ export class ReportsSvodService {
             ? `${query.to} gacha`
             : "Barcha davr";
     const generatedAt = `${formatTashkentDateTime(now)} (Toshkent)`;
+    return { createdAtFilter, now, periodLabel, generatedAt };
+  }
+
+  private async generateProvince(query: SvodQuery): Promise<ExportResult> {
+    const { createdAtFilter, now, periodLabel, generatedAt } = this.buildPeriod(query);
+    const nowMs = now.getTime();
 
     const [districts, categories, assignees, issues, signals] = await Promise.all([
       this.prisma.district.findMany({
@@ -162,7 +243,7 @@ export class ReportsSvodService {
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       }),
       this.prisma.issueCategory.findMany({
-        where: { isActive: true },
+        where: { isActive: true, parentId: null },
         select: { id: true, name: true, orgName: true, sortOrder: true },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       }),
@@ -200,8 +281,24 @@ export class ReportsSvodService {
           id: true,
           status: true,
           severity: true,
+          isDuplicate: true,
           categoryId: true,
-          group: { select: { mahalla: { select: { districtId: true } } } },
+          summary: true,
+          sentAt: true,
+          createdAt: true,
+          category: { select: { name: true } },
+          group: {
+            select: {
+              title: true,
+              mahalla: {
+                select: {
+                  name: true,
+                  districtId: true,
+                  district: { select: { name: true } },
+                },
+              },
+            },
+          },
         },
       }),
     ]);
@@ -211,50 +308,20 @@ export class ReportsSvodService {
 
     const byCategory = new Map<string, MetricsBucket>();
     for (const c of categories) byCategory.set(c.id, emptyBucket());
+    const uncategorized = emptyBucket();
 
     const byPair = new Map<string, MetricsBucket>();
     for (const d of districts) {
-      for (const c of categories) {
-        byPair.set(`${d.id}::${c.id}`, emptyBucket());
-      }
+      for (const c of categories) byPair.set(`${d.id}::${c.id}`, emptyBucket());
     }
 
     const assigneeMap = new Map<string, string>();
     for (const a of assignees) {
-      const full = `${a.user.firstName} ${a.user.lastName}`.trim() || a.user.username;
+      const full = [a.user.firstName, a.user.lastName].filter(Boolean).join(" ").trim() || a.user.username;
       assigneeMap.set(`${a.districtId}::${a.categoryId}`, full);
     }
 
-    const applyIssue = (bucket: MetricsBucket | undefined, status: IssueStatus, isOverdue: boolean, rejectPending: boolean) => {
-      if (!bucket) return;
-      bucket.issuesTotal++;
-      if (status === IssueStatus.resolved) bucket.issuesResolved++;
-      else if (status === IssueStatus.rejected) bucket.issuesRejected++;
-      else {
-        bucket.issuesOpen++;
-        if (isOverdue) bucket.issuesOverdue++;
-      }
-      if (rejectPending && (status === IssueStatus.new || status === IssueStatus.in_progress)) {
-        bucket.issuesRejectPending++;
-      }
-    };
-
-    const applySignal = (bucket: MetricsBucket | undefined, status: SignalStatus, severity: SignalSeverity) => {
-      if (!bucket) return;
-      bucket.signalsTotal++;
-      if (status === SignalStatus.new) bucket.signalsNew++;
-      else if (status === SignalStatus.attached) bucket.signalsAttached++;
-      else if (status === SignalStatus.dismiss_pending) bucket.signalsDismissPending++;
-      else if (status === SignalStatus.dismissed) bucket.signalsDismissed++;
-      if (severity === SignalSeverity.high && status === SignalStatus.new) {
-        bucket.signalsHigh++;
-      }
-    };
-
-    let unmappedIssues = 0;
-    let unmappedSignals = 0;
-
-    interface OverdueRow {
+    const overdueRows: Array<{
       publicNo: string;
       districtName: string;
       mahallaName: string;
@@ -263,95 +330,330 @@ export class ReportsSvodService {
       dueAt: Date;
       overdueDays: number;
       statusLabel: string;
-    }
-    const overdueRows: OverdueRow[] = [];
+    }> = [];
 
     for (const issue of issues) {
-      const isOpen = issue.status === IssueStatus.new || issue.status === IssueStatus.in_progress;
-      const isOverdue = isOpen && Boolean(issue.dueAt && issue.dueAt.getTime() < now.getTime());
       const dId = issue.mahalla?.districtId ?? null;
-      if (!dId) unmappedIssues++;
-
-      applyIssue(dId ? byDistrict.get(dId) : undefined, issue.status, isOverdue, issue.rejectPending);
-      applyIssue(byCategory.get(issue.categoryId), issue.status, isOverdue, issue.rejectPending);
-      if (dId) {
-        applyIssue(byPair.get(`${dId}::${issue.categoryId}`), issue.status, isOverdue, issue.rejectPending);
+      if (dId && byDistrict.has(dId)) addIssueToBucket(byDistrict.get(dId)!, issue, nowMs);
+      if (issue.categoryId && byCategory.has(issue.categoryId)) {
+        addIssueToBucket(byCategory.get(issue.categoryId)!, issue, nowMs);
+      } else {
+        addIssueToBucket(uncategorized, issue, nowMs);
       }
-
-      if (isOverdue && issue.dueAt) {
-        const overdueDays = Math.max(1, Math.ceil((now.getTime() - issue.dueAt.getTime()) / MS_PER_DAY));
+      if (dId && issue.categoryId && byPair.has(`${dId}::${issue.categoryId}`)) {
+        addIssueToBucket(byPair.get(`${dId}::${issue.categoryId}`)!, issue, nowMs);
+      }
+      if (
+        issue.status !== IssueStatus.resolved &&
+        issue.status !== IssueStatus.rejected &&
+        issue.dueAt &&
+        issue.dueAt.getTime() < nowMs
+      ) {
         overdueRows.push({
           publicNo: issue.publicNo,
-          districtName: issue.mahalla?.district?.name ?? "Hududi belgilanmagan",
-          mahallaName: issue.mahalla?.name ?? "—",
-          categoryName: issue.category.name,
+          districtName: issue.mahalla?.district?.name ?? "Belgilanmagan",
+          mahallaName: issue.mahalla?.name ?? "Belgilanmagan",
+          categoryName: issue.category?.name ?? "Noma'lum",
           assigneeName: issue.assignee
-            ? `${issue.assignee.firstName} ${issue.assignee.lastName}`.trim()
-            : "—",
+            ? [issue.assignee.firstName, issue.assignee.lastName].filter(Boolean).join(" ")
+            : "Biriktirilmagan",
           dueAt: issue.dueAt,
-          overdueDays,
-          statusLabel: STATUS_UZ[issue.status],
+          overdueDays: Math.max(1, Math.ceil((nowMs - issue.dueAt.getTime()) / MS_PER_DAY)),
+          statusLabel: STATUS_UZ[issue.status] ?? issue.status,
         });
       }
     }
 
+    const unansweredSignals: Array<{
+      districtName: string;
+      mahallaName: string;
+      groupTitle: string;
+      categoryName: string;
+      severityLabel: string;
+      sentAt: Date;
+      waitHours: number;
+      summary: string;
+    }> = [];
+
     for (const sig of signals) {
-      const dId = sig.group.mahalla?.districtId ?? null;
-      if (!dId) unmappedSignals++;
-      applySignal(dId ? byDistrict.get(dId) : undefined, sig.status, sig.severity);
-      if (sig.categoryId) {
-        applySignal(byCategory.get(sig.categoryId), sig.status, sig.severity);
+      const dId = sig.group?.mahalla?.districtId ?? null;
+      // Primary signals only on Hududlar
+      if (!sig.isDuplicate && dId && byDistrict.has(dId)) {
+        addSignalToBucket(byDistrict.get(dId)!, sig);
       }
-      if (dId && sig.categoryId) {
-        applySignal(byPair.get(`${dId}::${sig.categoryId}`), sig.status, sig.severity);
+      // All signals targeting category on Yo'nalishlar & Hudud x Yo'nalish
+      if (sig.categoryId && byCategory.has(sig.categoryId)) {
+        addSignalToBucket(byCategory.get(sig.categoryId)!, sig);
+      } else {
+        addSignalToBucket(uncategorized, sig);
+      }
+      if (dId && sig.categoryId && byPair.has(`${dId}::${sig.categoryId}`)) {
+        addSignalToBucket(byPair.get(`${dId}::${sig.categoryId}`)!, sig);
+      }
+      if (sig.status === SignalStatus.new) {
+        const ts = sig.sentAt ?? sig.createdAt;
+        unansweredSignals.push({
+          districtName: sig.group?.mahalla?.district?.name ?? "Belgilanmagan",
+          mahallaName: sig.group?.mahalla?.name ?? "Belgilanmagan",
+          groupTitle: sig.group?.title ?? "—",
+          categoryName: sig.category?.name ?? "Yo'nalish aniqlanmagan",
+          severityLabel: SEVERITY_UZ[sig.severity] ?? sig.severity,
+          sentAt: ts,
+          waitHours: Math.max(0, Math.round((nowMs - ts.getTime()) / 3_600_000)),
+          summary: sig.summary,
+        });
       }
     }
 
-    overdueRows.sort(
-      (a, b) => b.overdueDays - a.overdueDays || a.dueAt.getTime() - b.dueAt.getTime(),
-    );
+    overdueRows.sort((a, b) => b.overdueDays - a.overdueDays);
+    unansweredSignals.sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
+
+    const districtRows = districts
+      .map((d) => ({ name: d.name, b: byDistrict.get(d.id)! }))
+      .sort(compareHonest);
+
+    const categoryRows = categories
+      .map((c) => ({ name: c.name, orgName: c.orgName ?? c.name, b: byCategory.get(c.id)! }))
+      .sort(compareHonest);
+    if (uncategorized.signalsTotal > 0 || uncategorized.issuesTotal > 0) {
+      categoryRows.push({
+        name: "Yo'nalish aniqlanmagan",
+        orgName: "—",
+        b: uncategorized,
+      });
+    }
+
+    const pairRows: Array<{
+      districtName: string;
+      categoryName: string;
+      orgName: string;
+      assigneeName: string;
+      b: MetricsBucket;
+    }> = [];
+    for (const d of districts) {
+      for (const c of categories) {
+        pairRows.push({
+          districtName: d.name,
+          categoryName: c.name,
+          orgName: c.orgName ?? c.name,
+          assigneeName: assigneeMap.get(`${d.id}::${c.id}`) ?? "—",
+          b: byPair.get(`${d.id}::${c.id}`)!,
+        });
+      }
+    }
 
     const wb = new ExcelJS.Workbook();
     wb.creator = "E-Murojaat";
     wb.created = now;
 
-    // ── Sheet 1: Hududlar ─────────────────────────────────────────
-    const districtRows = districts
-      .map((d) => ({ district: d, m: byDistrict.get(d.id) ?? emptyBucket() }))
-      .sort((a, b) => {
-        const diff = resolveRateOf(b.m) - resolveRateOf(a.m);
-        if (Math.abs(diff) > 1e-9) return diff;
-        if (b.m.issuesTotal !== a.m.issuesTotal) return b.m.issuesTotal - a.m.issuesTotal;
-        return a.district.name.localeCompare(b.district.name, "uz");
-      });
+    this.buildDistrictsSheet(wb, districtRows, periodLabel, generatedAt);
+    this.buildCategoriesSheet(wb, categoryRows, periodLabel, generatedAt, "YO'NALISHLAR BO'YICHA SVOD HISOBOTI (17 TA YO'NALISH)");
+    this.buildPairsSheet(wb, pairRows, periodLabel, generatedAt);
+    this.buildOverdueAndSignalsSheet(wb, overdueRows, unansweredSignals.slice(0, 100), periodLabel, generatedAt);
 
-    this.buildDistrictsSheet(wb, districtRows, periodLabel, generatedAt, unmappedIssues, unmappedSignals);
+    const arr = await wb.xlsx.writeBuffer();
+    const filename = `E-Murojaat_Svod_${formatTashkentDate(now)}.xlsx`;
+    return { filename, file: Buffer.from(arr) };
+  }
 
-    // ── Sheet 2: Yo'nalishlar ─────────────────────────────────────
+  private async generateDistrict(query: SvodQuery, districtId: string): Promise<ExportResult> {
+    const { createdAtFilter, now, periodLabel, generatedAt } = this.buildPeriod(query);
+    const nowMs = now.getTime();
+
+    const district = await this.prisma.district.findUnique({
+      where: { id: districtId },
+      select: { id: true, name: true },
+    });
+    if (!district) throw new BadRequestException("Tuman topilmadi");
+
+    const [mahallas, categories, assignees, issues, signals] = await Promise.all([
+      this.prisma.mahalla.findMany({
+        where: { districtId, isArchived: false },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      }),
+      this.prisma.issueCategory.findMany({
+        where: { isActive: true, parentId: null },
+        select: { id: true, name: true, orgName: true, sortOrder: true },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      }),
+      this.prisma.districtAssignee.findMany({
+        where: { districtId, isActive: true },
+        select: {
+          categoryId: true,
+          user: { select: { firstName: true, lastName: true, username: true } },
+        },
+      }),
+      this.prisma.issue.findMany({
+        where: {
+          mahalla: { districtId },
+          ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
+        },
+        select: {
+          id: true,
+          publicNo: true,
+          status: true,
+          dueAt: true,
+          rejectPending: true,
+          categoryId: true,
+          mahallaId: true,
+          category: { select: { name: true } },
+          mahalla: { select: { name: true } },
+          assignee: { select: { firstName: true, lastName: true } },
+        },
+      }),
+      this.prisma.groupSignal.findMany({
+        where: {
+          group: { mahalla: { districtId } },
+          ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
+        },
+        select: {
+          id: true,
+          status: true,
+          severity: true,
+          isDuplicate: true,
+          categoryId: true,
+          summary: true,
+          sentAt: true,
+          createdAt: true,
+          category: { select: { name: true } },
+          group: {
+            select: {
+              title: true,
+              mahallaId: true,
+              mahalla: { select: { name: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const byCategory = new Map<string, MetricsBucket>();
+    for (const c of categories) byCategory.set(c.id, emptyBucket());
+    const uncategorized = emptyBucket();
+
+    const byMahalla = new Map<string, MetricsBucket>();
+    for (const m of mahallas) byMahalla.set(m.id, emptyBucket());
+
+    const assigneeByCat = new Map<string, string>();
+    for (const a of assignees) {
+      const full = [a.user.firstName, a.user.lastName].filter(Boolean).join(" ").trim() || a.user.username;
+      assigneeByCat.set(a.categoryId, full);
+    }
+
+    const overdueRows: Array<{
+      publicNo: string;
+      districtName: string;
+      mahallaName: string;
+      categoryName: string;
+      assigneeName: string;
+      dueAt: Date;
+      overdueDays: number;
+      statusLabel: string;
+    }> = [];
+
+    for (const issue of issues) {
+      if (issue.mahallaId && byMahalla.has(issue.mahallaId)) {
+        addIssueToBucket(byMahalla.get(issue.mahallaId)!, issue, nowMs);
+      }
+      if (issue.categoryId && byCategory.has(issue.categoryId)) {
+        addIssueToBucket(byCategory.get(issue.categoryId)!, issue, nowMs);
+      } else {
+        addIssueToBucket(uncategorized, issue, nowMs);
+      }
+      if (
+        issue.status !== IssueStatus.resolved &&
+        issue.status !== IssueStatus.rejected &&
+        issue.dueAt &&
+        issue.dueAt.getTime() < nowMs
+      ) {
+        overdueRows.push({
+          publicNo: issue.publicNo,
+          districtName: district.name,
+          mahallaName: issue.mahalla?.name ?? "Belgilanmagan",
+          categoryName: issue.category?.name ?? "Noma'lum",
+          assigneeName: issue.assignee
+            ? [issue.assignee.firstName, issue.assignee.lastName].filter(Boolean).join(" ")
+            : "Biriktirilmagan",
+          dueAt: issue.dueAt,
+          overdueDays: Math.max(1, Math.ceil((nowMs - issue.dueAt.getTime()) / MS_PER_DAY)),
+          statusLabel: STATUS_UZ[issue.status] ?? issue.status,
+        });
+      }
+    }
+
+    const unansweredSignals: Array<{
+      districtName: string;
+      mahallaName: string;
+      groupTitle: string;
+      categoryName: string;
+      severityLabel: string;
+      sentAt: Date;
+      waitHours: number;
+      summary: string;
+    }> = [];
+
+    for (const sig of signals) {
+      const mId = sig.group?.mahallaId ?? null;
+      if (!sig.isDuplicate && mId && byMahalla.has(mId)) {
+        addSignalToBucket(byMahalla.get(mId)!, sig);
+      }
+      if (sig.categoryId && byCategory.has(sig.categoryId)) {
+        addSignalToBucket(byCategory.get(sig.categoryId)!, sig);
+      } else {
+        addSignalToBucket(uncategorized, sig);
+      }
+      if (sig.status === SignalStatus.new) {
+        const ts = sig.sentAt ?? sig.createdAt;
+        unansweredSignals.push({
+          districtName: district.name,
+          mahallaName: sig.group?.mahalla?.name ?? "Belgilanmagan",
+          groupTitle: sig.group?.title ?? "—",
+          categoryName: sig.category?.name ?? "Yo'nalish aniqlanmagan",
+          severityLabel: SEVERITY_UZ[sig.severity] ?? sig.severity,
+          sentAt: ts,
+          waitHours: Math.max(0, Math.round((nowMs - ts.getTime()) / 3_600_000)),
+          summary: sig.summary,
+        });
+      }
+    }
+
+    overdueRows.sort((a, b) => b.overdueDays - a.overdueDays);
+    unansweredSignals.sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
+
     const categoryRows = categories
-      .map((c) => ({ category: c, m: byCategory.get(c.id) ?? emptyBucket() }))
-      .sort((a, b) => {
-        const diff = resolveRateOf(b.m) - resolveRateOf(a.m);
-        if (Math.abs(diff) > 1e-9) return diff;
-        if (b.m.issuesTotal !== a.m.issuesTotal) return b.m.issuesTotal - a.m.issuesTotal;
-        return a.category.name.localeCompare(b.category.name, "uz");
-      });
+      .map((c) => ({
+        name: c.name,
+        orgName: assigneeByCat.get(c.id) ?? c.orgName ?? c.name,
+        b: byCategory.get(c.id)!,
+      }))
+      .sort(compareHonest);
+    if (uncategorized.signalsTotal > 0 || uncategorized.issuesTotal > 0) {
+      categoryRows.push({ name: "Yo'nalish aniqlanmagan", orgName: "—", b: uncategorized });
+    }
 
-    this.buildCategoriesSheet(wb, categoryRows, periodLabel, generatedAt);
+    const mahallaRows = mahallas
+      .map((m) => ({ name: m.name, b: byMahalla.get(m.id)! }))
+      .sort(compareHonest);
 
-    // ── Sheet 3: Hudud × Yo'nalish ────────────────────────────────
-    this.buildMatrixSheet(wb, districts, categories, byPair, assigneeMap, periodLabel, generatedAt);
+    const wb = new ExcelJS.Workbook();
+    wb.creator = "E-Murojaat";
+    wb.created = now;
 
-    // ── Sheet 4: Muddati o'tganlar ────────────────────────────────
-    this.buildOverdueSheet(wb, overdueRows, periodLabel, generatedAt);
+    this.buildCategoriesSheet(
+      wb,
+      categoryRows,
+      periodLabel,
+      generatedAt,
+      `${district.name.toUpperCase()} — YO'NALISHLAR BO'YICHA SVOD`,
+      "Mas'ul ijrochi (Kuzatuvchi)",
+    );
+    this.buildMahallasSheet(wb, mahallaRows, district.name, periodLabel, generatedAt);
+    this.buildOverdueAndSignalsSheet(wb, overdueRows, unansweredSignals.slice(0, 100), periodLabel, generatedAt);
 
-    const raw = await wb.xlsx.writeBuffer();
-    const file = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
-
-    return {
-      filename: `e-murojaat-svod-${formatTashkentDate(now)}.xlsx`,
-      file,
-    };
+    const arr = await wb.xlsx.writeBuffer();
+    const filename = `E-Murojaat_Svod_${slugify(district.name)}_${formatTashkentDate(now)}.xlsx`;
+    return { filename, file: Buffer.from(arr) };
   }
 
   private setupBanner(
@@ -360,187 +662,149 @@ export class ReportsSvodService {
     title: string,
     periodLabel: string,
     generatedAt: string,
-    extraNote?: string,
   ): void {
-    const lastCol = colLetter(colCount);
+    ws.views = [{ state: "frozen", ySplit: 5 }];
     ws.pageSetup = {
       paperSize: 9,
       orientation: "landscape",
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 0,
-      margins: { left: 0.35, right: 0.35, top: 0.45, bottom: 0.45, header: 0.2, footer: 0.2 },
     };
-
-    ws.mergeCells(`A1:${lastCol}1`);
+    ws.mergeCells(1, 1, 1, colCount);
     const r1 = ws.getRow(1);
     r1.height = 28;
-    const c1 = ws.getCell("A1");
+    const c1 = ws.getCell(1, 1);
     c1.value = title;
     c1.font = { name: "Calibri", size: 13, bold: true, color: { argb: C_WHITE } };
     c1.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_BANNER_BG } };
     c1.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
 
-    ws.mergeCells(`A2:${lastCol}2`);
+    ws.mergeCells(2, 1, 2, colCount);
     const r2 = ws.getRow(2);
     r2.height = 20;
-    const c2 = ws.getCell("A2");
-    c2.value = `Davr: ${periodLabel}   |   Shakllantirilgan: ${generatedAt}${extraNote ? `   |   ${extraNote}` : ""}`;
+    const c2 = ws.getCell(2, 1);
+    c2.value = `Davr: ${periodLabel}   |   Shakllantirilgan: ${generatedAt}   |   Umumiy ijro % = Hal qilindi / (Aktiv + Hal qilindi + Yangi signallar + Tasdiqlashdagi signallar)`;
     c2.font = { name: "Calibri", size: 9.5, italic: true, color: { argb: C_TEXT_MUTED } };
     c2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_SUBTITLE_BG } };
     c2.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-    c2.border = { bottom: { style: "thin", color: { argb: C_BORDER } } };
-
-    ws.getRow(3).height = 8;
+    ws.getRow(3).height = 6;
   }
 
-  private styleSectionGroups(
+  private styleSectionBand(
     ws: ExcelJS.Worksheet,
-    rowIdx: number,
+    rowNum: number,
     groups: Array<{ from: number; to: number; label: string }>,
   ): void {
-    const row = ws.getRow(rowIdx);
-    row.height = 22;
+    const row = ws.getRow(rowNum);
+    row.height = 20;
     for (const g of groups) {
-      if (g.to > g.from) {
-        ws.mergeCells(rowIdx, g.from, rowIdx, g.to);
-      }
-      for (let col = g.from; col <= g.to; col++) {
-        const cell = row.getCell(col);
-        if (col === g.from) cell.value = g.label;
-        cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: C_WHITE } };
+      if (g.to > g.from) ws.mergeCells(rowNum, g.from, rowNum, g.to);
+      for (let c = g.from; c <= g.to; c++) {
+        const cell = row.getCell(c);
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_SECTION_BG } };
-        cell.alignment = { vertical: "middle", horizontal: "center" };
-        cell.border = {
-          top: { style: "thin", color: { argb: C_HEADER_BG } },
-          left: { style: "thin", color: { argb: C_HEADER_BG } },
-          bottom: { style: "thin", color: { argb: C_HEADER_BG } },
-          right: { style: "thin", color: { argb: C_HEADER_BG } },
-        };
+        cell.border = THIN_BORDER;
       }
+      const first = row.getCell(g.from);
+      first.value = g.label;
+      first.font = { name: "Calibri", size: 9.5, bold: true, color: { argb: C_WHITE } };
+      first.alignment = { vertical: "middle", horizontal: "center" };
     }
   }
 
-  private styleHeaders(ws: ExcelJS.Worksheet, rowIdx: number, headers: string[]): void {
-    const row = ws.getRow(rowIdx);
-    row.height = 30;
-    headers.forEach((h, i) => {
-      const cell = row.getCell(i + 1);
-      cell.value = h;
+  private styleHeaders(ws: ExcelJS.Worksheet, rowNum: number, labels: string[]): void {
+    const row = ws.getRow(rowNum);
+    row.height = 28;
+    labels.forEach((label, idx) => {
+      const cell = row.getCell(idx + 1);
+      cell.value = label;
       cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: C_WHITE } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_HEADER_BG } };
       cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-      cell.border = {
-        top: { style: "thin", color: { argb: C_SECTION_BG } },
-        left: { style: "thin", color: { argb: C_SECTION_BG } },
-        bottom: { style: "medium", color: { argb: C_BANNER_BG } },
-        right: { style: "thin", color: { argb: C_SECTION_BG } },
-      };
+      cell.border = THIN_BORDER;
     });
-    ws.views = [{ state: "frozen", ySplit: rowIdx }];
     ws.autoFilter = {
-      from: { row: rowIdx, column: 1 },
-      to: { row: rowIdx, column: headers.length },
+      from: { row: rowNum, column: 1 },
+      to: { row: rowNum, column: labels.length },
     };
   }
 
   private styleDataRow(
     row: ExcelJS.Row,
     colCount: number,
-    zebra: boolean,
-    opts: { leftCols: number[]; centerCols: number[]; pctCols: number[]; intCols: number[] },
+    isZebra: boolean,
+    opts: { centerCols: number[]; leftCols: number[]; pctCols: number[]; intCols: number[] },
   ): void {
     row.height = 20;
     for (let c = 1; c <= colCount; c++) {
       const cell = row.getCell(c);
       cell.font = { name: "Calibri", size: 10, color: { argb: C_TEXT_DARK } };
-      if (zebra) {
+      if (isZebra) {
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_ZEBRA_BG } };
       }
       cell.border = THIN_BORDER;
-      if (opts.centerCols.includes(c)) {
-        cell.alignment = { vertical: "middle", horizontal: "center" };
-      } else if (opts.leftCols.includes(c)) {
-        cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
-      } else {
-        cell.alignment = { vertical: "middle", horizontal: "right" };
-      }
-      if (opts.pctCols.includes(c)) {
-        cell.numFmt = "0.0%";
-      } else if (opts.intCols.includes(c)) {
-        cell.numFmt = "#,##0";
-      }
+      if (opts.centerCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "center" };
+      else if (opts.leftCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+      else cell.alignment = { vertical: "middle", horizontal: "right" };
+      if (opts.pctCols.includes(c)) cell.numFmt = "0.0%";
+      else if (opts.intCols.includes(c)) cell.numFmt = "#,##0";
     }
   }
 
   private styleTotalRow(
     row: ExcelJS.Row,
     colCount: number,
-    opts: { leftCols: number[]; centerCols: number[]; pctCols: number[]; intCols: number[] },
+    opts: { centerCols: number[]; leftCols: number[]; pctCols: number[]; intCols: number[] },
   ): void {
-    row.height = 23;
+    row.height = 22;
     for (let c = 1; c <= colCount; c++) {
       const cell = row.getCell(c);
       cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: C_TEXT_DARK } };
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_TOTAL_BG } };
       cell.border = TOTAL_BORDER;
-      if (opts.centerCols.includes(c)) {
-        cell.alignment = { vertical: "middle", horizontal: "center" };
-      } else if (opts.leftCols.includes(c)) {
-        cell.alignment = { vertical: "middle", horizontal: "left" };
-      } else {
-        cell.alignment = { vertical: "middle", horizontal: "right" };
-      }
-      if (opts.pctCols.includes(c)) {
-        cell.numFmt = "0.0%";
-      } else if (opts.intCols.includes(c)) {
-        cell.numFmt = "#,##0";
-      }
+      if (opts.centerCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "center" };
+      else if (opts.leftCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "left" };
+      else cell.alignment = { vertical: "middle", horizontal: "right" };
+      if (opts.pctCols.includes(c)) cell.numFmt = "0.0%";
+      else if (opts.intCols.includes(c)) cell.numFmt = "#,##0";
     }
   }
 
-  private buildDistrictsSheet(
-    wb: ExcelJS.Workbook,
-    rows: Array<{ district: { id: string; name: string }; m: MetricsBucket }>,
+  private buildEntityTable(
+    ws: ExcelJS.Worksheet,
+    title: string,
+    entityColHeader: string,
+    rows: Array<{ name: string; b: MetricsBucket }>,
     periodLabel: string,
     generatedAt: string,
-    unmappedIssues: number,
-    unmappedSignals: number,
   ): void {
-    const ws = wb.addWorksheet("Hududlar");
-    const colCount = 15;
-    this.setupBanner(
-      ws,
-      colCount,
-      "ANDIJON VILOYATI — HUDUDLAR KESIMIDA E-MUROJAAT SVOD HISOBOTI",
-      periodLabel,
-      generatedAt,
-      "Ijro % = Hal qilindi / (Jami - Rad etildi)",
-    );
-    this.styleSectionGroups(ws, 4, [
-      { from: 1, to: 2, label: "Hudud" },
-      { from: 3, to: 9, label: "Murojaatlar" },
-      { from: 10, to: 15, label: "Signallar" },
+    const colCount = 16;
+    this.setupBanner(ws, colCount, title, periodLabel, generatedAt);
+    this.styleSectionBand(ws, 4, [
+      { from: 1, to: 2, label: "HUDUD" },
+      { from: 3, to: 9, label: "MUROJAATLAR" },
+      { from: 10, to: 15, label: "SIGNALLAR (ASOSIY)" },
+      { from: 16, to: 16, label: "YAKUNIY" },
     ]);
     this.styleHeaders(ws, 5, [
       "№",
-      "Hudud (Tuman / Shahar)",
+      entityColHeader,
       "Jami",
-      "Hal qilindi",
-      "Ochiq",
+      "Aktiv",
       "Muddati o'tgan",
+      "Hal qilindi",
       "Rad etildi",
       "Tasdiqlashda",
-      "Ijro %",
+      "Murojaat ijro %",
       "Jami signal",
-      "Yangi",
-      "Yuqori jiddiylik",
-      "Murojaatga aylangan",
+      "Yangi (javobsiz)",
       "Tasdiqlashda",
+      "Murojaatga aylangan",
       "Muammo emas",
+      "Yuqori jiddiylik",
+      "Umumiy ijro %",
     ]);
-
-    const widths = [5, 26, 10, 12, 10, 13, 11, 13, 11, 12, 10, 14, 15, 13, 13];
+    const widths = [6, 28, 10, 10, 13, 12, 11, 13, 14, 12, 14, 13, 15, 13, 13, 14];
     widths.forEach((w, i) => {
       ws.getColumn(i + 1).width = w;
     });
@@ -549,108 +813,133 @@ export class ReportsSvodService {
     const styleOpts = {
       centerCols: [1],
       leftCols: [2],
-      pctCols: [9],
+      pctCols: [9, 16],
       intCols: [3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15],
     };
 
-    rows.forEach(({ district, m }, idx) => {
+    rows.forEach((item, idx) => {
       const r = startRow + idx;
+      const b = item.b;
       const row = ws.getRow(r);
       row.values = [
         idx + 1,
-        district.name,
-        m.issuesTotal,
-        m.issuesResolved,
-        m.issuesOpen,
-        m.issuesOverdue,
-        m.issuesRejected,
-        m.issuesRejectPending,
-        { formula: `IF((C${r}-G${r})>0,D${r}/(C${r}-G${r}),0)`, result: resolveRateOf(m) },
-        m.signalsTotal,
-        m.signalsNew,
-        m.signalsHigh,
-        m.signalsAttached,
-        m.signalsDismissPending,
-        m.signalsDismissed,
+        item.name,
+        b.issuesTotal,
+        b.issuesActive,
+        b.issuesOverdue,
+        b.issuesResolved,
+        b.issuesRejected,
+        b.issuesRejectPending,
+        { formula: `IF((D${r}+F${r})>0,F${r}/(D${r}+F${r}),0)`, result: issueRateOf(b) },
+        b.signalsTotal,
+        b.signalsNew,
+        b.signalsPending,
+        b.signalsAttached,
+        b.signalsDismissed,
+        b.signalsHigh,
+        { formula: `IF((D${r}+F${r}+K${r}+L${r})>0,F${r}/(D${r}+F${r}+K${r}+L${r}),0)`, result: overallRateOf(b) },
       ];
       this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
     });
 
     const endRow = startRow + rows.length - 1;
-    const totalRowIdx = endRow + 1;
-    const tot = ws.getRow(totalRowIdx);
-    const sumFormula = (col: string) =>
+    const totRow = endRow + 1;
+    const tot = ws.getRow(totRow);
+    const sum = (col: string) =>
       rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})` } : 0;
-
     tot.values = [
       "",
       "JAMI",
-      sumFormula("C"),
-      sumFormula("D"),
-      sumFormula("E"),
-      sumFormula("F"),
-      sumFormula("G"),
-      sumFormula("H"),
-      { formula: `IF((C${totalRowIdx}-G${totalRowIdx})>0,D${totalRowIdx}/(C${totalRowIdx}-G${totalRowIdx}),0)` },
-      sumFormula("J"),
-      sumFormula("K"),
-      sumFormula("L"),
-      sumFormula("M"),
-      sumFormula("N"),
-      sumFormula("O"),
+      sum("C"),
+      sum("D"),
+      sum("E"),
+      sum("F"),
+      sum("G"),
+      sum("H"),
+      { formula: `IF((D${totRow}+F${totRow})>0,F${totRow}/(D${totRow}+F${totRow}),0)` },
+      sum("J"),
+      sum("K"),
+      sum("L"),
+      sum("M"),
+      sum("N"),
+      sum("O"),
+      { formula: `IF((D${totRow}+F${totRow}+K${totRow}+L${totRow})>0,F${totRow}/(D${totRow}+F${totRow}+K${totRow}+L${totRow}),0)` },
     ];
     this.styleTotalRow(tot, colCount, styleOpts);
+  }
 
-    if (unmappedIssues > 0 || unmappedSignals > 0) {
-      const noteIdx = totalRowIdx + 2;
-      ws.mergeCells(`A${noteIdx}:O${noteIdx}`);
-      const nc = ws.getCell(`A${noteIdx}`);
-      nc.value = `Izoh: Hududi belgilanmagan (yuqoridagi hududlarga kirmagan) yozuvlar — murojaatlar: ${unmappedIssues} ta, signallar: ${unmappedSignals} ta.`;
-      nc.font = { name: "Calibri", size: 9, italic: true, color: { argb: C_TEXT_MUTED } };
-    }
+  private buildDistrictsSheet(
+    wb: ExcelJS.Workbook,
+    rows: Array<{ name: string; b: MetricsBucket }>,
+    periodLabel: string,
+    generatedAt: string,
+  ): void {
+    const ws = wb.addWorksheet("Hududlar");
+    this.buildEntityTable(
+      ws,
+      "ANDIJON VILOYATI — HUDUDLAR BO'YICHA SVOD HISOBOTI (16 TA HUDUD)",
+      "Hudud (Tuman / Shahar)",
+      rows,
+      periodLabel,
+      generatedAt,
+    );
+  }
+
+  private buildMahallasSheet(
+    wb: ExcelJS.Workbook,
+    rows: Array<{ name: string; b: MetricsBucket }>,
+    districtName: string,
+    periodLabel: string,
+    generatedAt: string,
+  ): void {
+    const ws = wb.addWorksheet("MFYlar");
+    this.buildEntityTable(
+      ws,
+      `${districtName.toUpperCase()} — MFYlar BO'YICHA SVOD HISOBOTI (${rows.length} TA MFY)`,
+      "Mahalla (MFY)",
+      rows,
+      periodLabel,
+      generatedAt,
+    );
   }
 
   private buildCategoriesSheet(
     wb: ExcelJS.Workbook,
-    rows: Array<{ category: { id: string; name: string; orgName: string | null }; m: MetricsBucket }>,
+    rows: Array<{ name: string; orgName: string; b: MetricsBucket }>,
     periodLabel: string,
     generatedAt: string,
+    title: string,
+    orgHeader = "Mas'ul tashkilot",
   ): void {
     const ws = wb.addWorksheet("Yo'nalishlar");
-    const colCount = 16;
-    this.setupBanner(
-      ws,
-      colCount,
-      "ANDIJON VILOYATI — YO'NALISHLAR (ISHCHI GURUHLAR) KESIMIDA SVOD",
-      periodLabel,
-      generatedAt,
-      "Ijro % = Hal qilindi / (Jami - Rad etildi)",
-    );
-    this.styleSectionGroups(ws, 4, [
-      { from: 1, to: 3, label: "Yo'nalish va mas'ul tashkilot" },
-      { from: 4, to: 10, label: "Murojaatlar" },
-      { from: 11, to: 16, label: "Signallar" },
+    const colCount = 17;
+    this.setupBanner(ws, colCount, title, periodLabel, generatedAt);
+    this.styleSectionBand(ws, 4, [
+      { from: 1, to: 3, label: "YO'NALISH VA MAS'UL" },
+      { from: 4, to: 10, label: "MUROJAATLAR" },
+      { from: 11, to: 16, label: "SIGNALLAR" },
+      { from: 17, to: 17, label: "YAKUNIY" },
     ]);
     this.styleHeaders(ws, 5, [
       "№",
       "Yo'nalish",
-      "Tashkilot",
+      orgHeader,
       "Jami",
-      "Hal qilindi",
-      "Ochiq",
+      "Aktiv",
       "Muddati o'tgan",
+      "Hal qilindi",
       "Rad etildi",
       "Tasdiqlashda",
-      "Ijro %",
+      "Murojaat ijro %",
       "Jami signal",
-      "Yangi",
-      "Yuqori jiddiylik",
-      "Murojaatga aylangan",
+      "Yangi (javobsiz)",
       "Tasdiqlashda",
+      "Murojaatga aylangan",
       "Muammo emas",
+      "Yuqori jiddiylik",
+      "Umumiy ijro %",
     ]);
-
-    const widths = [5, 30, 36, 10, 12, 10, 13, 11, 13, 11, 12, 10, 14, 15, 13, 13];
+    const widths = [6, 30, 32, 10, 10, 13, 12, 11, 13, 14, 12, 14, 13, 15, 13, 13, 14];
     widths.forEach((w, i) => {
       ws.getColumn(i + 1).width = w;
     });
@@ -659,83 +948,89 @@ export class ReportsSvodService {
     const styleOpts = {
       centerCols: [1],
       leftCols: [2, 3],
-      pctCols: [10],
+      pctCols: [10, 17],
       intCols: [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16],
     };
 
-    rows.forEach(({ category, m }, idx) => {
+    rows.forEach((item, idx) => {
       const r = startRow + idx;
+      const b = item.b;
       const row = ws.getRow(r);
       row.values = [
         idx + 1,
-        category.name,
-        category.orgName ?? "—",
-        m.issuesTotal,
-        m.issuesResolved,
-        m.issuesOpen,
-        m.issuesOverdue,
-        m.issuesRejected,
-        m.issuesRejectPending,
-        { formula: `IF((D${r}-H${r})>0,E${r}/(D${r}-H${r}),0)`, result: resolveRateOf(m) },
-        m.signalsTotal,
-        m.signalsNew,
-        m.signalsHigh,
-        m.signalsAttached,
-        m.signalsDismissPending,
-        m.signalsDismissed,
+        item.name,
+        item.orgName,
+        b.issuesTotal,
+        b.issuesActive,
+        b.issuesOverdue,
+        b.issuesResolved,
+        b.issuesRejected,
+        b.issuesRejectPending,
+        { formula: `IF((E${r}+G${r})>0,G${r}/(E${r}+G${r}),0)`, result: issueRateOf(b) },
+        b.signalsTotal,
+        b.signalsNew,
+        b.signalsPending,
+        b.signalsAttached,
+        b.signalsDismissed,
+        b.signalsHigh,
+        { formula: `IF((E${r}+G${r}+L${r}+M${r})>0,G${r}/(E${r}+G${r}+L${r}+M${r}),0)`, result: overallRateOf(b) },
       ];
       this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
     });
 
     const endRow = startRow + rows.length - 1;
-    const totalRowIdx = endRow + 1;
-    const tot = ws.getRow(totalRowIdx);
-    const sumFormula = (col: string) =>
+    const totRow = endRow + 1;
+    const tot = ws.getRow(totRow);
+    const sum = (col: string) =>
       rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})` } : 0;
-
     tot.values = [
       "",
       "JAMI",
       "",
-      sumFormula("D"),
-      sumFormula("E"),
-      sumFormula("F"),
-      sumFormula("G"),
-      sumFormula("H"),
-      sumFormula("I"),
-      { formula: `IF((D${totalRowIdx}-H${totalRowIdx})>0,E${totalRowIdx}/(D${totalRowIdx}-H${totalRowIdx}),0)` },
-      sumFormula("K"),
-      sumFormula("L"),
-      sumFormula("M"),
-      sumFormula("N"),
-      sumFormula("O"),
-      sumFormula("P"),
+      sum("D"),
+      sum("E"),
+      sum("F"),
+      sum("G"),
+      sum("H"),
+      sum("I"),
+      { formula: `IF((E${totRow}+G${totRow})>0,G${totRow}/(E${totRow}+G${totRow}),0)` },
+      sum("K"),
+      sum("L"),
+      sum("M"),
+      sum("N"),
+      sum("O"),
+      sum("P"),
+      { formula: `IF((E${totRow}+G${totRow}+L${totRow}+M${totRow})>0,G${totRow}/(E${totRow}+G${totRow}+L${totRow}+M${totRow}),0)` },
     ];
     this.styleTotalRow(tot, colCount, styleOpts);
   }
 
-  private buildMatrixSheet(
+  private buildPairsSheet(
     wb: ExcelJS.Workbook,
-    districts: Array<{ id: string; name: string }>,
-    categories: Array<{ id: string; name: string; orgName: string | null }>,
-    byPair: Map<string, MetricsBucket>,
-    assigneeMap: Map<string, string>,
+    rows: Array<{
+      districtName: string;
+      categoryName: string;
+      orgName: string;
+      assigneeName: string;
+      b: MetricsBucket;
+    }>,
     periodLabel: string,
     generatedAt: string,
   ): void {
     const ws = wb.addWorksheet("Hudud × Yo'nalish");
-    const colCount = 15;
+    const colCount = 17;
     this.setupBanner(
       ws,
       colCount,
-      `HUDUD × YO'NALISH KESIMIDA BATAFSIL MATRITSA (${districts.length} × ${categories.length} = ${districts.length * categories.length})`,
+      `HUDUD × YO'NALISH KESIMIDA BATAVSIL SVOD (${rows.length} TA JUFTLIK)`,
       periodLabel,
       generatedAt,
     );
-    this.styleSectionGroups(ws, 4, [
-      { from: 1, to: 5, label: "Hudud, yo'nalish va mas'ul ijrochi" },
-      { from: 6, to: 11, label: "Murojaatlar" },
-      { from: 12, to: 15, label: "Signallar" },
+    this.styleSectionBand(ws, 4, [
+      { from: 1, to: 5, label: "HUDUD, YO'NALISH VA IJROCHI" },
+      { from: 6, to: 11, label: "MUROJAATLAR" },
+      { from: 12, to: 16, label: "SIGNALLAR" },
+      { from: 17, to: 17, label: "YAKUNIY" },
     ]);
     this.styleHeaders(ws, 5, [
       "№",
@@ -744,18 +1039,19 @@ export class ReportsSvodService {
       "Tashkilot",
       "Ijrochi (Kuzatuvchi)",
       "Jami",
-      "Hal qilindi",
-      "Ochiq",
+      "Aktiv",
       "Muddati o'tgan",
+      "Hal qilindi",
       "Rad etildi",
-      "Ijro %",
+      "Murojaat ijro %",
+      "Jami signal",
       "Yangi",
-      "Murojaatga aylangan",
-      "Muammo emas",
       "Tasdiqlashda",
+      "Aylangan",
+      "Muammo emas",
+      "Umumiy ijro %",
     ]);
-
-    const widths = [5, 22, 26, 30, 24, 9, 11, 9, 13, 10, 10, 9, 15, 13, 13];
+    const widths = [6, 22, 26, 28, 26, 9, 9, 12, 11, 10, 13, 11, 10, 12, 11, 12, 13];
     widths.forEach((w, i) => {
       ws.getColumn(i + 1).width = w;
     });
@@ -764,68 +1060,66 @@ export class ReportsSvodService {
     const styleOpts = {
       centerCols: [1],
       leftCols: [2, 3, 4, 5],
-      pctCols: [11],
-      intCols: [6, 7, 8, 9, 10, 12, 13, 14, 15],
+      pctCols: [11, 17],
+      intCols: [6, 7, 8, 9, 10, 12, 13, 14, 15, 16],
     };
 
-    let idx = 0;
-    for (const d of districts) {
-      for (const c of categories) {
-        const key = `${d.id}::${c.id}`;
-        const m = byPair.get(key) ?? emptyBucket();
-        const r = startRow + idx;
-        const row = ws.getRow(r);
-        row.values = [
-          idx + 1,
-          d.name,
-          c.name,
-          c.orgName ?? "—",
-          assigneeMap.get(key) ?? "—",
-          m.issuesTotal,
-          m.issuesResolved,
-          m.issuesOpen,
-          m.issuesOverdue,
-          m.issuesRejected,
-          { formula: `IF((F${r}-J${r})>0,G${r}/(F${r}-J${r}),0)`, result: resolveRateOf(m) },
-          m.signalsNew,
-          m.signalsAttached,
-          m.signalsDismissed,
-          m.signalsDismissPending,
-        ];
-        this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
-        idx++;
-      }
-    }
+    rows.forEach((item, idx) => {
+      const r = startRow + idx;
+      const b = item.b;
+      const row = ws.getRow(r);
+      row.values = [
+        idx + 1,
+        item.districtName,
+        item.categoryName,
+        item.orgName,
+        item.assigneeName,
+        b.issuesTotal,
+        b.issuesActive,
+        b.issuesOverdue,
+        b.issuesResolved,
+        b.issuesRejected,
+        { formula: `IF((G${r}+I${r})>0,I${r}/(G${r}+I${r}),0)`, result: issueRateOf(b) },
+        b.signalsTotal,
+        b.signalsNew,
+        b.signalsPending,
+        b.signalsAttached,
+        b.signalsDismissed,
+        { formula: `IF((G${r}+I${r}+M${r}+N${r})>0,I${r}/(G${r}+I${r}+M${r}+N${r}),0)`, result: overallRateOf(b) },
+      ];
+      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
+    });
 
-    const endRow = startRow + idx - 1;
-    const totalRowIdx = endRow + 1;
-    const tot = ws.getRow(totalRowIdx);
-    const sumFormula = (col: string) =>
-      idx > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})` } : 0;
-
+    const endRow = startRow + rows.length - 1;
+    const totRow = endRow + 1;
+    const tot = ws.getRow(totRow);
+    const sum = (col: string) =>
+      rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})` } : 0;
     tot.values = [
       "",
       "JAMI",
       "",
       "",
       "",
-      sumFormula("F"),
-      sumFormula("G"),
-      sumFormula("H"),
-      sumFormula("I"),
-      sumFormula("J"),
-      { formula: `IF((F${totalRowIdx}-J${totalRowIdx})>0,G${totalRowIdx}/(F${totalRowIdx}-J${totalRowIdx}),0)` },
-      sumFormula("L"),
-      sumFormula("M"),
-      sumFormula("N"),
-      sumFormula("O"),
+      sum("F"),
+      sum("G"),
+      sum("H"),
+      sum("I"),
+      sum("J"),
+      { formula: `IF((G${totRow}+I${totRow})>0,I${totRow}/(G${totRow}+I${totRow}),0)` },
+      sum("L"),
+      sum("M"),
+      sum("N"),
+      sum("O"),
+      sum("P"),
+      { formula: `IF((G${totRow}+I${totRow}+M${totRow}+N${totRow})>0,I${totRow}/(G${totRow}+I${totRow}+M${totRow}+N${totRow}),0)` },
     ];
     this.styleTotalRow(tot, colCount, styleOpts);
   }
 
-  private buildOverdueSheet(
+  private buildOverdueAndSignalsSheet(
     wb: ExcelJS.Workbook,
-    rows: Array<{
+    overdueRows: Array<{
       publicNo: string;
       districtName: string;
       mahallaName: string;
@@ -835,18 +1129,29 @@ export class ReportsSvodService {
       overdueDays: number;
       statusLabel: string;
     }>,
+    unansweredSignals: Array<{
+      districtName: string;
+      mahallaName: string;
+      groupTitle: string;
+      categoryName: string;
+      severityLabel: string;
+      sentAt: Date;
+      waitHours: number;
+      summary: string;
+    }>,
     periodLabel: string,
     generatedAt: string,
   ): void {
-    const ws = wb.addWorksheet("Muddati o'tganlar");
+    const ws = wb.addWorksheet("Muddati o'tgan va javobsizlar");
     const colCount = 9;
     this.setupBanner(
       ws,
       colCount,
-      `MUDDATI O'TGAN OCHIQ MUROJAATLAR REYESTRI (${rows.length} ta)`,
+      `MUDDATI O'TGAN MUROJAATLAR (${overdueRows.length} TA) VA ENG ESKI JAVOBSIZ SIGNALLAR (${unansweredSignals.length} TA)`,
       periodLabel,
       generatedAt,
     );
+    ws.views = [{ state: "frozen", ySplit: 4 }];
     this.styleHeaders(ws, 4, [
       "№",
       "Raqam",
@@ -858,44 +1163,86 @@ export class ReportsSvodService {
       "Kechikish (kun)",
       "Holat",
     ]);
-
-    const widths = [5, 16, 22, 24, 28, 24, 18, 15, 13];
-    widths.forEach((w, i) => {
+    [6, 15, 22, 24, 26, 24, 18, 15, 16].forEach((w, i) => {
       ws.getColumn(i + 1).width = w;
     });
 
-    const startRow = 5;
-    if (rows.length === 0) {
-      ws.mergeCells("A5:I5");
-      const cell = ws.getCell("A5");
-      cell.value = "Tanlangan davr bo'yicha muddati o'tgan ochiq murojaatlar mavjud emas.";
+    let curRow = 5;
+    if (overdueRows.length === 0) {
+      ws.mergeCells(curRow, 1, curRow, colCount);
+      const cell = ws.getCell(curRow, 1);
+      cell.value = "Tanlangan davrda muddati o'tgan ochiq murojaatlar mavjud emas.";
       cell.font = { name: "Calibri", size: 10, italic: true, color: { argb: C_TEXT_MUTED } };
       cell.alignment = { vertical: "middle", horizontal: "center" };
-      ws.getRow(5).height = 24;
-      return;
+      ws.getRow(curRow).height = 22;
+      curRow += 1;
+    } else {
+      const styleOpts = { centerCols: [1, 2, 7, 9], leftCols: [3, 4, 5, 6], pctCols: [], intCols: [8] };
+      overdueRows.forEach((item, idx) => {
+        const row = ws.getRow(curRow++);
+        row.values = [
+          idx + 1,
+          item.publicNo,
+          item.districtName,
+          item.mahallaName,
+          item.categoryName,
+          item.assigneeName,
+          formatTashkentDateTime(item.dueAt),
+          item.overdueDays,
+          item.statusLabel,
+        ];
+        this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
+      });
     }
 
-    const styleOpts = {
-      centerCols: [1, 2, 7, 9],
-      leftCols: [3, 4, 5, 6],
-      pctCols: [],
-      intCols: [8],
-    };
+    curRow += 1;
+    ws.mergeCells(curRow, 1, curRow, colCount);
+    const secCell = ws.getCell(curRow, 1);
+    secCell.value = `ENG ESKI JAVOBSIZ (YANGI) SIGNALLAR REYESTRI (TOP ${unansweredSignals.length} TA)`;
+    secCell.font = { name: "Calibri", size: 11, bold: true, color: { argb: C_WHITE } };
+    secCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_SECTION_BG } };
+    secCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+    ws.getRow(curRow).height = 24;
+    curRow += 1;
 
-    rows.forEach((item, idx) => {
-      const row = ws.getRow(startRow + idx);
-      row.values = [
-        idx + 1,
-        item.publicNo,
-        item.districtName,
-        item.mahallaName,
-        item.categoryName,
-        item.assigneeName,
-        formatTashkentDateTime(item.dueAt),
-        item.overdueDays,
-        item.statusLabel,
-      ];
-      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
-    });
+    const sigHdr = ws.getRow(curRow++);
+    sigHdr.height = 26;
+    ["№", "Hudud", "MFY", "Guruh", "Yo'nalish", "Jiddiylik", "Yozilgan vaqt", "Kutish (soat)", "Qisqacha mazmun"].forEach(
+      (label, i) => {
+        const c = sigHdr.getCell(i + 1);
+        c.value = label;
+        c.font = { name: "Calibri", size: 10, bold: true, color: { argb: C_WHITE } };
+        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_HEADER_BG } };
+        c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+        c.border = THIN_BORDER;
+      },
+    );
+
+    if (unansweredSignals.length === 0) {
+      ws.mergeCells(curRow, 1, curRow, colCount);
+      const cell = ws.getCell(curRow, 1);
+      cell.value = "Javobsiz (yangi) signallar mavjud emas.";
+      cell.font = { name: "Calibri", size: 10, italic: true, color: { argb: C_TEXT_MUTED } };
+      cell.alignment = { vertical: "middle", horizontal: "center" };
+      ws.getRow(curRow).height = 22;
+    } else {
+      const sigStyleOpts = { centerCols: [1, 6, 7], leftCols: [2, 3, 4, 5, 9], pctCols: [], intCols: [8] };
+      ws.getColumn(9).width = 48;
+      unansweredSignals.forEach((s, idx) => {
+        const row = ws.getRow(curRow++);
+        row.values = [
+          idx + 1,
+          s.districtName,
+          s.mahallaName,
+          s.groupTitle,
+          s.categoryName,
+          s.severityLabel,
+          formatTashkentDateTime(s.sentAt),
+          s.waitHours,
+          s.summary,
+        ];
+        this.styleDataRow(row, colCount, idx % 2 === 1, sigStyleOpts);
+      });
+    }
   }
 }

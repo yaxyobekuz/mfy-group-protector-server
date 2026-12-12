@@ -240,6 +240,8 @@ const RAW_OBJECT_PARTS: readonly string[] = [
    * izlanadi, bu yerda emas.
    */
   "sovet", "совет", "сивот", "suw", "сувв",
+  "internet", "интернет", "wifi", "wi-fi", "вайфай", "uztelecom", "optika", "оптика",
+  "yoshlar", "ёшлар", "shagal", "шагал", "шағал", "chuqur", "чуқур", "чукур",
 ];
 
 /** Qisqa, chegara bilan izlanadigan ob'ektlar. */
@@ -383,9 +385,19 @@ const AWARENESS_OR_DELIVERY_PATTERNS: readonly RegExp[] = [
   /(?:kecha\s+gaz\s+o|кеча\s+газ\s+о).*(?:tekshir|текшир|brak|брак|alishtir|алиштир|almashtir|алмаштир)/i,
 ];
 
+const BOT_REPLY_ECHO_RE = /(?:@e_murojaat_bot|mas['\u02bb\u02bc\u2018\u2019]?ul\s+tashkilot\s*:)/iu;
+const METAN_DRIVER_RE = /(?:метан|metan|заправка|zapravka|метанчи|очеред)/iu;
+const HOUSEHOLD_CONTEXT_RE = /(?:дом|уй|махалла|мфй|кўча|куча|балон|баллон|хонадон|uy|mahalla|ko['\u02bb\u02bc\u2018\u2019]?cha|balon|xonadon)/iu;
+const PLANNED_OUTAGE_NOTICE_RE = /(?:ҳурматли\s+(?:фуқаролар|аҳоли|истеъмолчилар)|hurmatli\s+(?:fuqarolar|aholi|iste['\u02bb\u02bc\u2018\u2019]?molchilar)|таъмирлаш\s+ишлари\s+муносабати|ta['\u02bb\u02bc\u2018\u2019]?mirlash\s+ishlari\s+munosabati|профилактика\s+ишлари|вақтинча\s+тўхтатилади|vaqtincha\s+to['\u02bb\u02bc\u2018\u2019]?xtatiladi)/iu;
+
 function detectHeuristicNoise(raw: string): NoiseReason | null {
   const trimmed = raw.trim().replace(/[\u2018\u2019\u02bc`]/g, "'");
   if (!trimmed) return "matn-yo'q";
+  if (BOT_REPLY_ECHO_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (PLANNED_OUTAGE_NOTICE_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (METAN_DRIVER_RE.test(trimmed) && !HOUSEHOLD_CONTEXT_RE.test(trimmed)) {
+    return "reklama-elon";
+  }
   if (trimmed.length < 15 && !SHORT_EMERGENCY_WORDS_RE.test(trimmed)) {
     return "qisqa-rozilik";
   }

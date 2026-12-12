@@ -87,6 +87,8 @@ export interface AuthResult extends TokenPair {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  private readonly recentlyRotated = new Map<string, { tokens: TokenPair; expiresAt: number }>();
+  private readonly rotatingInFlight = new Map<string, Promise<TokenPair>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -320,6 +322,15 @@ export class AuthService {
     }
 
     const tokenHash = this.hashToken(refreshToken);
+    const nowMs = Date.now();
+    if (this.recentlyRotated.size > 50) {
+      for (const [k, v] of this.recentlyRotated) {
+        if (v.expiresAt <= nowMs) this.recentlyRotated.delete(k);
+      }
+    }
+    const inFlight = this.rotatingInFlight.get(tokenHash);
+    if (inFlight) return inFlight;
+
     const session = await this.prisma.session.findUnique({ where: { tokenHash } });
 
     if (!session) {
@@ -331,6 +342,10 @@ export class AuthService {
     // nusxa BOSHQA qo'lda. Qaysi biri haqiqiy ekanini bilmaymiz,
     // shuning uchun IKKALASINI ham yopamiz — xodim qaytib kiradi.
     if (session.revokedAt) {
+      const cached = this.recentlyRotated.get(tokenHash);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.tokens;
+      }
       await this.revokeAll(session.userId);
       this.logger.warn(
         `Refresh token qayta ishlatildi (user=${session.userId}) — barcha sessiya yopildi`,
@@ -355,16 +370,28 @@ export class AuthService {
     // ⚠️ ROTATSIYA ATOMAR: eski qator bekor qilinadi va yangisi
     // yoziladi — bitta tranzaksiyada. Aks holda ikkisi orasida uzilish
     // bo'lsa, xodim ikkala tokendan ham mahrum qolardi.
-    const tokens = await this.prisma.$transaction(async (tx) => {
-      await tx.session.update({
-        where: { id: session.id },
-        data: { revokedAt: new Date() },
+    const rotation = this.prisma
+      .$transaction(async (tx) => {
+        await tx.session.update({
+          where: { id: session.id },
+          data: { revokedAt: new Date() },
+        });
+
+        return this.issueTokens(user.id, user.username, meta, tx);
+      })
+      .then((tokens) => {
+        this.recentlyRotated.set(tokenHash, {
+          tokens,
+          expiresAt: Date.now() + 15_000,
+        });
+        return tokens;
+      })
+      .finally(() => {
+        this.rotatingInFlight.delete(tokenHash);
       });
 
-      return this.issueTokens(user.id, user.username, meta, tx);
-    });
-
-    return tokens;
+    this.rotatingInFlight.set(tokenHash, rotation);
+    return rotation;
   }
 
   // ─────────────────────────────────────────────────────────────────

@@ -40,6 +40,7 @@ export class MembershipDto {
    * holda "himoya yoqilgan" deb o'ylab yurilardi.
    */
   @IsOptional() @IsBoolean() canDeleteMessages?: boolean;
+  @IsOptional() @IsBoolean() canPinMessages?: boolean;
 
   /** A'zolar soni — panelda "obunachilar" sanog'i uchun. */
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) memberCount?: number;
@@ -59,6 +60,11 @@ export class TouchGroupDto {
    * so'rovi). `undefined` — "o'zgarmadi", `0` dan BOSHQA narsa.
    */
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) memberCount?: number;
+  @IsOptional() @IsString() @MaxLength(32) status?: string;
+  @IsOptional() @IsBoolean() canPostMessages?: boolean;
+  @IsOptional() @IsBoolean() canInviteUsers?: boolean;
+  @IsOptional() @IsBoolean() canDeleteMessages?: boolean;
+  @IsOptional() @IsBoolean() canPinMessages?: boolean;
 }
 
 export class CaptureMessageDto {
