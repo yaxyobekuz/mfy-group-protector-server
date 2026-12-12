@@ -32,6 +32,7 @@ import { ReportsModule } from "./modules/reports/reports.module";
 import { SettingsModule } from "./modules/settings/settings.module";
 import { MobileModule } from "./modules/mobile/mobile.module";
 import { AnnouncementsModule } from "./modules/announcements/announcements.module";
+import { PromosModule } from "./modules/promos/promos.module";
 import { BroadcastsModule } from "./modules/broadcasts/broadcasts.module";
 import { CitizensModule } from "./modules/citizens/citizens.module";
 import { HealthModule } from "./modules/health/health.module";
@@ -65,6 +66,12 @@ import { LegalModule } from "./modules/legal/legal.module";
     SettingsModule,
     MobileModule,
     AnnouncementsModule,
+    // ⚠️ `MobileModule` DAN KEYIN emas, oldin/keyin FARQ QILMAYDI
+    // (Nest grafni o'zi hal qiladi), lekin `PromosModule` ni
+    // ALOHIDA e'lon qilish SHART: `MobileModule` uni import
+    // qiladi, ya'ni fuqaro yo'li shu modul ro'yxatda
+    // bo'lmasa ishlamasdi.
+    PromosModule,
     CitizensModule,
     BroadcastsModule,
     // Ommaviy sahifalar (`/privacy`, `/terms`, `/delete-account`) va

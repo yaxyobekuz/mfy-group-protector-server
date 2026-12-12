@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
 
 import { IssuesModule } from "../issues/issues.module";
+import { PromosModule } from "../promos/promos.module";
 import { UploadsModule } from "../uploads/uploads.module";
 import { BotCitizensController } from "./bot-citizens.controller";
 import { BotCitizensService } from "./bot-citizens.service";
@@ -22,7 +23,14 @@ import { MobileService } from "./mobile.service";
  * generatsiyasi va xabar yetkazish bitta joyda qoladi.
  */
 @Module({
-  imports: [JwtModule.register({}), IssuesModule, UploadsModule],
+  /**
+   * ⚠️ `PromosModule` IMPORT QILINADI, kod ko'chirilmaydi
+   * (`IssuesModule` bilan AYNI qoida): reklama javobining
+   * shakli ilovaning `Promo` turi bilan BITTA-BITTA mos
+   * kelishi kerak va u bitta joyda quriladi
+   * (`promos.service.ts#toCitizenShape`).
+   */
+  imports: [JwtModule.register({}), IssuesModule, UploadsModule, PromosModule],
   // ⚠️ `AuthCallbackController` OLIB TASHLANDI: u Telegram Login
   // Widget'dan qaytish sahifasi edi (`/auth/callback` → `vshtabi://`
   // deep link). Mobil ilova endi Google bilan kiradi va oradagi

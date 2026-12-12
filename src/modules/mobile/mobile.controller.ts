@@ -35,6 +35,7 @@ import {
 } from "../../common/decorators";
 import { RateLimit, THROTTLE } from "../../common/throttle";
 import { MAX_FILE_SIZE } from "../uploads/uploads.constants";
+import { PromosService } from "../promos/promos.service";
 import { MobileAuthService } from "./mobile-auth.service";
 import { MobileService } from "./mobile.service";
 import {
@@ -57,6 +58,14 @@ export class MobileController {
   constructor(
     private readonly mobile: MobileService,
     private readonly auth: MobileAuthService,
+    /**
+     * ⚠️ `MobileService` ORQALI EMAS, TO'G'RIDAN-TO'G'RI: reklama
+     * javobining shakli ilovaning `Promo` turi bilan BITTA-BITTA
+     * mos kelishi kerak va u `promos.service.ts` da BIR JOYDA
+     * quriladi. `MobileService` ichiga o'ralsa, maydon qo'shish
+     * ikki faylni tahrirlashni talab qilardi — va biri unutilardi.
+     */
+    private readonly promos: PromosService,
   ) {}
 
   // ── KIRISH ────────────────────────────────────────────────────────
@@ -279,6 +288,47 @@ export class MobileController {
   @HttpCode(200)
   viewNews(@Param("id") id: string) {
     return this.mobile.markNewsViewed(id);
+  }
+
+  // ── REKLAMA (INTERSTITIAL) ──────────────────────────────────────────
+  /**
+   * HOZIR CHIQISHI KERAK BO'LGAN REKLAMALAR.
+   *
+   * ⚠️ PARAMETR OLMAYDI: muddat, tartib va soni SERVERDA hal
+   * qilinadi (`promos.service.ts`). Ilovaga "nechta kerak" degan
+   * tanlov berilsa, u serverning qarorini aylanib o'tish yo'liga
+   * aylanardi.
+   *
+   * ⚠️ `@CitizenOnly()`: so'rov fuqaro tokenini talab qiladi va
+   * ilovada u `SessionProvider` ICHIDA yuboriladi — aks holda
+   * tokensiz 401 qaytardi (`mini-app/src/app/providers.tsx`).
+   */
+  @CitizenOnly()
+  @Get("promos")
+  promoList() {
+    return this.promos.activeForCitizen();
+  }
+
+  /**
+   * KO'RSATKICH — KO'RISH VA BOSISH.
+   *
+   * ⚠️ IKKI ENDPOINT EMAS, BITTA + YO'L PARAMETRI: ikkisining
+   * mantig'i AYNI (bitta ustunni oshirish) va alohida yozilsa,
+   * "ot va unut" qoidasi bir joyda unutilardi.
+   *
+   * ⚠️ YO'Q QIYMAT JIMGINA KO'RISH DEB OLINADI
+   * (`promos.service.ts#track`): bu ko'rsatkich, hisobot emas —
+   * noto'g'ri yo'l uchun fuqaroga xato ko'rsatish ma'nosiz.
+   *
+   * ⚠️ `@HttpCode(200)` (`news/:id/view` bilan ayni): standart
+   * `201 Created` bu yerda yolg'on bo'lardi — hech narsa
+   * yaratilmaydi.
+   */
+  @CitizenOnly()
+  @Post("promos/:id/:kind")
+  @HttpCode(200)
+  trackPromo(@Param("id") id: string, @Param("kind") kind: string) {
+    return this.promos.track(id, kind === "click" ? "click" : "view");
   }
 
   @CitizenOnly()

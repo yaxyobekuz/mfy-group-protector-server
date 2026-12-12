@@ -2130,3 +2130,105 @@ model AnnouncementMedia {
   @@index([announcementId, sortOrder])
   @@map("announcement_media")
 }
+
+// ══════════════════════════════════════════════════════════════════════
+//  REKLAMA (INTERSTITIAL) — ILOVA OCHILGANDA EKRANNI TO'SADIGAN SURAT
+// ══════════════════════════════════════════════════════════════════════
+
+/// KONFETTI QACHON OTILADI.
+///
+/// ⚠️ IKKISI BOSHQA MAQSADGA XIZMAT QILADI: `open` — reklama
+/// chiqqanda, DIQQAT tortish uchun; `action` — tugma bosilganda,
+/// harakatni RAG'BATLANTIRISH uchun. Bitta bayroq (`enabled`) bilan
+/// hal qilinsa, xodim "qaysi paytda" degan savolga javob bera
+/// olmasdi va tanlov kodga qotib qolardi.
+enum PromoConfettiTrigger {
+  open
+  action
+}
+
+/// REKLAMA — FUQARO ILOVANI OCHGANDA CHIQADIGAN 9:16 SURAT.
+///
+/// ── NIMA UCHUN `Announcement` GA USTUN QO'SHILMADI ────────────────
+///
+/// ⚠️ E'LON — fuqaro O'ZI borib o'qiydigan ro'yxat yozuvi (sarlavha,
+/// matn, galereya, tuman bo'yicha filtr). Reklama esa SO'RALMAGAN
+/// holda ekranni to'sadigan BITTA surat va BITTA tugma. Bitta
+/// jadvalda bo'lsa, maydonlarning yarmi har ikki holatda bo'sh
+/// qolardi va e'lon yozayotgan xodim "bu ekranni to'sadimi" degan
+/// savolga HAR SAFAR javob berishga majbur bo'lardi.
+///
+/// ⚠️ TUMAN BO'YICHA FILTR ATAYLAB YO'Q (`Announcement.districtId`
+/// dan farqli): reklama — viloyat darajasidagi e'tibor vositasi va
+/// uni tumanlashtirish "qaysi tumanga qaysi reklama" degan jadvalni
+/// qo'lda to'ldirishni talab qilardi. Kerak bo'lganda qo'shiladi,
+/// lekin HOZIR yo'q narsa — ishlamaydigan filtrdan yaxshi.
+model Promo {
+  id String @id @default(cuid())
+
+  /// ⚠️ PANELDAGI NOM — fuqaroga ko'rinmaydi (`alt` dan tashqari),
+  /// lekin MAJBURIY: ro'yxatda o'nlab reklamani faqat eskiz surati
+  /// bilan ajratib bo'lmasdi.
+  title String
+
+  /// 9:16 surat — `/uploads/` ostidagi yo'l.
+  ///
+  /// ⚠️ FAQAT SURAT (`photo`), VIDEO EMAS: reklama ilova
+  /// ochilganda DARHOL chiqadi va video sekin mobil tarmoqda
+  /// birinchi ekranni kutishga aylanardi.
+  imagePath String @map("image_path")
+
+  /// ── HARAKAT TUGMASI ───────────────────────────────────
+  ///
+  /// ⚠️ IKKALASI HAM IXTIYORIY va UCH HOLAT bor: yorliq yo'q →
+  /// tugma umuman chizilmaydi (faqat ✕); yorliq bor, havola yo'q →
+  /// tugma shunchaki yopadi ("Tushunarli"); ikkisi ham bor →
+  /// havola ochiladi.
+  actionLabel String? @map("action_label")
+  actionUrl   String? @map("action_url")
+
+  /// ⚠️ QORALAMA STANDART (`false`): tasodifan yaratilgan reklama
+  /// darhol BUTUN AHOLINING ekranini to'sib qo'ymasin.
+  isActive Boolean @default(false) @map("is_active")
+
+  /// ⚠️ MUDDAT SERVERDA FILTRLANADI, ilovada emas: telefon soati
+  /// noto'g'ri qo'yilgan bo'lishi mumkin va muddati o'tgan reklama
+  /// o'sha telefonda ko'rinib turardi.
+  startsAt DateTime? @map("starts_at")
+  endsAt   DateTime? @map("ends_at")
+
+  /// Kichik qiymat OLDIN ko'rsatiladi.
+  sortOrder Int @default(0) @map("sort_order")
+
+  /// ── KONFETTI ──────────────────────────────────────────
+  confettiEnabled    Boolean              @default(false) @map("confetti_enabled")
+  confettiCount      Int                  @default(90) @map("confetti_count")
+  confettiDurationMs Int                  @default(2600) @map("confetti_duration_ms")
+  /// HEX ranglar. ⚠️ BO'SH — ilova O'Z standart to'plamini ishlatadi
+  /// (`shared/lib/confetti.ts`), ya'ni xodim rang tanlashga MAJBUR
+  /// emas.
+  confettiColors     String[]             @default([]) @map("confetti_colors")
+  confettiTrigger    PromoConfettiTrigger @default(open) @map("confetti_trigger")
+
+  /// ── KO'RSATKICHLAR ────────────────────────────────────
+  ///
+  /// ⚠️ "OT VA UNUT", hisobot EMAS (`Announcement.viewCount` bilan
+  /// ayni qoida): har ko'rish uchun alohida qator yozilsa, jadval
+  /// kuniga o'n minglab qator o'sardi — 800 000 fuqaro × har
+  /// reklama. Kim ko'rgani SAQLANMAYDI va kerak ham emas.
+  viewCount  Int @default(0) @map("view_count")
+  clickCount Int @default(0) @map("click_count")
+
+  /// ⚠️ `User` GA RELATION YO'Q (`Announcement.createdBy` bilan
+  /// ayni): xodim o'chirilsa ham reklama kim yaratganini saqlab
+  /// qolishi kerak va `SetNull` bu ma'lumotni yo'qotardi.
+  createdBy String   @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  /// ⚠️ INDEKS: faol reklama ilova HAR OCHILGANDA so'raladi (eng
+  /// tez-tez takrorlanadigan so'rovlardan biri) va indekssiz u
+  /// butun jadvalni skanerlab o'tardi.
+  @@index([isActive, sortOrder])
+  @@map("promos")
+}

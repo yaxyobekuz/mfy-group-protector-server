@@ -132,6 +132,11 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
         hint: "Ilovadagi 'Yangiliklar' ro'yxatini tahrirlash va nashr etish.",
       },
       {
+        key: "promos.manage",
+        label: "Reklamani boshqarish",
+        hint: "Ilova OCHILGANDA ekranni to'sadigan surat. `announcements.manage` dan ALOHIDA: e'lonni fuqaro o'zi borib o'qiydi, reklama esa so'ralmagan holda ekranni to'sadi — ikkisi bir xil darajadagi qaror emas.",
+      },
+      {
         key: "broadcast.send",
         label: "Tarqatma yuborish",
         hint: "Xabar fuqarolarning SHAXSIY chatiga va MFY guruhlariga PUSH bo'lib boradi. Yuborilganini qaytarib bo'lmaydi — shuning uchun operatorga BERILMAYDI. Shu huquqli xodim botda ham `/admin` panelini ochadi.",
@@ -192,6 +197,11 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
     // ⚠️ `citizens.manage` OPERATORDA YO'Q (blok — qattiq chora).
     "citizens.view",
     "announcements.manage",
+    // ⚠️ `promos.manage` OPERATORDA YO'Q: reklama BUTUN AHOLINING
+    // ekranini to'sadi va u e'londan farqli — fuqaro uni o'zi
+    // tanlamaydi. `broadcast.send` bilan AYNI daraja: ko'rsatilganini
+    // qaytarib bo'lmaydi (o'chirish faqat KEYINGI ochilishlarga
+    // ta'sir qiladi), ya'ni bu ma'muriyat qarori.
     // ⚠️ `broadcast.send` OPERATORDA YO'Q: yuborilgan xabarni
     // qaytarib bo'lmaydi va u minglab odamga PUSH bo'lib boradi —
     // `citizens.manage` va `security.guard` bilan AYNI sabab.
