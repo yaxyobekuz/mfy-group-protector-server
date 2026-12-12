@@ -198,7 +198,7 @@ export class BotCitizensService {
 
     let buffer: Buffer;
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      const response = await fetch(url, { signal: AbortSignal.timeout(90_000) });
       if (!response.ok) {
         throw new Error(`Telegram ${response.status}`);
       }

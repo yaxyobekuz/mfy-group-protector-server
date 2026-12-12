@@ -653,13 +653,15 @@ model GroupSignal {
   dismissReviewedBy  String?   @map("dismiss_reviewed_by")
   dismissReviewedAt  DateTime? @map("dismiss_reviewed_at")
   dismissReviewNote  String?   @map("dismiss_review_note")
+  suggestedCategoryId String?  @map("suggested_category_id")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   group         TelegramGroup  @relation(fields: [chatId], references: [chatId], onDelete: Cascade)
   issue         Issue?         @relation(fields: [issueId], references: [id], onDelete: SetNull)
-  category      IssueCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  category          IssueCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  suggestedCategory IssueCategory? @relation("SignalSuggestedCategory", fields: [suggestedCategoryId], references: [id], onDelete: SetNull)
   attachedUser  User?          @relation("SignalAttachedBy", fields: [attachedBy], references: [id], onDelete: SetNull)
   dismissedUser User?          @relation("SignalDismissedBy", fields: [dismissedBy], references: [id], onDelete: SetNull)
   dismissRequestedUser User?  @relation("SignalDismissRequestedBy", fields: [dismissRequestedBy], references: [id], onDelete: SetNull)
@@ -668,6 +670,7 @@ model GroupSignal {
   @@index([status, createdAt(sort: Desc)])
   @@index([chatId, status])
   @@index([severity, status])
+  @@index([suggestedCategoryId])
   /// ⚠️ HISOBOT KESIMI UCHUN: "qaysi yo'nalishda signal ko'p" degan
   /// savol `groupBy(categoryId)` ga aylanadi va u butun jadvalni
   /// o'qiydi. `status` bilan BIRGA — hisobotda ikkisi deyarli har
@@ -789,7 +792,8 @@ model IssueCategory {
   /// TEGISHLI deb TAXMIN qilingan signallar; ularning bir qismi
   /// "muammo emas" deb yopiladi. Hisobotda ikkisi ALOHIDA ko'rsatiladi
   /// ("signal — muammo emas" doktrinasi).
-  signals GroupSignal[]
+  signals          GroupSignal[]
+  suggestedSignals GroupSignal[] @relation("SignalSuggestedCategory")
 
   @@index([isActive, sortOrder])
   @@index([parentId, sortOrder])

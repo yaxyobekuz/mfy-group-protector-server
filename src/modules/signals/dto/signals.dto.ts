@@ -40,8 +40,20 @@ export class AttachSignalDto {
 export class DismissSignalDto {
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
   @IsString({ message: "Sabab kiritilishi shart" })
-  @Length(15, 2000, { message: "Sabab kamida 15 ta belgidan iborat bo'lishi kerak" })
+  @Length(10, 2000, { message: "Sabab kamida 10 ta belgidan iborat bo'lishi kerak" })
   reason!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  suggestedCategoryId?: string;
+}
+
+export class ApproveRerouteSignalDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  categoryId?: string;
 }
 
 export class ReturnSignalDismissDto {

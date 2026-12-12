@@ -57,9 +57,9 @@ export class UsersService {
       // ⚠️ TUMAN XODIMI FAQAT O'Z TUMANIDAGI XODIMLARNI KO'RADI.
       // Viloyat darajasidagi xodimlarni esa ko'rmaydi (`districtId`
       // ular uchun `null`) — bu to'g'ri: u ularni boshqarmaydi.
-      ...districtScopeWhere(scope),
       ...(query.role ? { role: query.role } : {}),
       ...(query.districtId ? { districtId: query.districtId } : {}),
+      ...districtScopeWhere(scope),
       ...(query.search
         ? {
             OR: [

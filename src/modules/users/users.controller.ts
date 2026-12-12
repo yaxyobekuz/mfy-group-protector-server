@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common
 
 import {
   CurrentUser,
+  RequireAnyPermission,
   RequirePermissions,
   type RequestUser,
 } from "../../common/decorators";
@@ -35,7 +36,7 @@ export class UsersController {
   }
 
   @Get()
-  @RequirePermissions("users.view")
+  @RequireAnyPermission("users.view", "issues.assign")
   list(@CurrentUser() user: RequestUser, @Query() query: ListUsersQuery) {
     return this.users.list(toScope(user), query);
   }

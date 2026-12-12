@@ -11,6 +11,7 @@ import { SignalAiService } from "./ai/signal-ai.service";
 import {
   AttachSignalDto,
   DismissSignalDto,
+  ApproveRerouteSignalDto,
   DuplicateSignalDto,
   ListSignalsQuery,
   ReturnSignalDismissDto,
@@ -106,6 +107,17 @@ export class SignalsController {
   @HttpCode(200)
   approveDismiss(@Param("id") id: string, @CurrentUser() user: RequestUser) {
     return this.signals.approveDismiss(id, toScope(user));
+  }
+
+  @Post(":id/approve-reroute")
+  @RequirePermissions("signals.dismiss")
+  @HttpCode(200)
+  approveReroute(
+    @Param("id") id: string,
+    @Body() dto: ApproveRerouteSignalDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.signals.approveReroute(id, dto, toScope(user));
   }
 
   @Post(":id/duplicate")

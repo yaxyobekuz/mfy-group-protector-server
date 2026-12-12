@@ -48,7 +48,7 @@ import {
 } from "./ai/signal-ai.constants";
 import { detectNoise, fingerprint, isNoiseSignal, topicKey } from "./ai/signal-noise.filter";
 import { truncate } from "../../common/text.util";
-import type { AttachSignalDto, DuplicateSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
+import type { AttachSignalDto, DuplicateSignalDto, ApproveRerouteSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
 
 const MS_PER_HOUR = 3_600_000;
 
@@ -701,6 +701,9 @@ export class SignalsService {
           category: {
             select: { id: true, name: true, color: true, parent: { select: { name: true } } },
           },
+          suggestedCategory: {
+            select: { id: true, name: true, color: true, icon: true },
+          },
           attachedUser: { select: { id: true, firstName: true, lastName: true } },
           dismissedUser: { select: { id: true, firstName: true, lastName: true } },
           dismissRequestedUser: { select: { id: true, firstName: true, lastName: true } },
@@ -799,6 +802,16 @@ export class SignalsService {
       dismissReviewedBy: signal.dismissReviewedUser,
       dismissReviewedAt: signal.dismissReviewedAt,
       dismissReviewNote: signal.dismissReviewNote,
+      suggestedCategoryId: signal.suggestedCategoryId,
+      suggestedCategory: signal.suggestedCategory
+        ? {
+            id: signal.suggestedCategory.id,
+            name: signal.suggestedCategory.name,
+            nameUz: signal.suggestedCategory.name,
+            color: signal.suggestedCategory.color,
+            icon: signal.suggestedCategory.icon,
+          }
+        : null,
     }));
 
     return paginate(items, total, query);
@@ -998,8 +1011,12 @@ export class SignalsService {
 
   async dismiss(id: string, dto: DismissSignalDto, scope: ScopeContext) {
     const reason = dto.reason?.trim() ?? "";
-    if (reason.length < 15) {
-      throw new BadRequestException("Sabab kamida 15 ta belgidan iborat bo'lishi kerak");
+    const rawSuggestedId = dto.suggestedCategoryId?.trim() || null;
+    const minReasonLen = rawSuggestedId ? 10 : 15;
+    if (reason.length < minReasonLen) {
+      throw new BadRequestException(
+        `Sabab kamida ${minReasonLen} ta belgidan iborat bo'lishi kerak`,
+      );
     }
 
     const signal = await this.prisma.groupSignal.findUnique({
@@ -1021,6 +1038,23 @@ export class SignalsService {
       );
     }
 
+    let validSuggestedCategoryId: string | null = null;
+    if (rawSuggestedId) {
+      if (rawSuggestedId === signal.categoryId) {
+        throw new BadRequestException(
+          "Tavsiya etilgan yo'nalish joriy yo'nalishdan farq qilishi kerak",
+        );
+      }
+      const suggestedCat = await this.prisma.issueCategory.findUnique({
+        where: { id: rawSuggestedId },
+        select: { id: true, isActive: true },
+      });
+      if (!suggestedCat || !suggestedCat.isActive) {
+        throw new BadRequestException("Tavsiya etilgan yo'nalish topilmadi yoki faol emas");
+      }
+      validSuggestedCategoryId = suggestedCat.id;
+    }
+
     if (scope.role === "viewer") {
       const allowed = await this.getViewerAssignedCategoryIds(scope.userId);
       if (!signal.categoryId || !allowed.has(signal.categoryId)) {
@@ -1040,6 +1074,7 @@ export class SignalsService {
           dismissReviewedBy: null,
           dismissReviewedAt: null,
           dismissReviewNote: null,
+          suggestedCategoryId: validSuggestedCategoryId,
         },
       });
 
@@ -1073,6 +1108,7 @@ export class SignalsService {
         dismissReviewedBy: scope.userId,
         dismissReviewedAt: now,
         dismissReviewNote: null,
+        suggestedCategoryId: null,
       },
     });
 
@@ -1157,6 +1193,68 @@ export class SignalsService {
     return { ...created, categoryName: category.name };
   }
 
+  async approveReroute(id: string, dto: ApproveRerouteSignalDto, scope: ScopeContext) {
+    if (scope.role === "viewer") {
+      throw new ForbiddenException("Faqat tuman operatori yoki ma'mur yo'nalishni o'zgartira oladi");
+    }
+
+    const signal = await this.prisma.groupSignal.findUnique({
+      where: { id },
+      include: { group: { select: { mahalla: { select: { districtId: true } } } } },
+    });
+    if (!signal) throw new NotFoundException("Signal topilmadi");
+
+    if (!canTouchDistrict(scope, signal.group.mahalla?.districtId ?? null)) {
+      throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
+    }
+
+    if (signal.status !== SignalStatus.dismiss_pending && signal.status !== SignalStatus.new) {
+      throw new BadRequestException(
+        "Faqat yangi yoki tasdiqlash kutilayotgan signal yo'nalishini o'zgartirish mumkin",
+      );
+    }
+
+    const targetCategoryId = dto.categoryId?.trim() || signal.suggestedCategoryId || "";
+    if (!targetCategoryId) {
+      throw new BadRequestException("Yangi yo'nalish tanlanishi shart");
+    }
+
+    const targetCategory = await this.prisma.issueCategory.findUnique({
+      where: { id: targetCategoryId },
+      select: { id: true, name: true, isActive: true },
+    });
+    if (!targetCategory || !targetCategory.isActive) {
+      throw new BadRequestException("Tanlangan yo'nalish topilmadi yoki faol emas");
+    }
+
+    await this.prisma.groupSignal.update({
+      where: { id },
+      data: {
+        status: SignalStatus.new,
+        categoryId: targetCategory.id,
+        suggestedCategoryId: null,
+        dismissReason: null,
+        dismissedReason: null,
+        dismissRequestedBy: null,
+        dismissRequestedAt: null,
+        dismissReviewedBy: scope.userId,
+        dismissReviewedAt: new Date(),
+        dismissReviewNote: null,
+      },
+    });
+
+    this.logger.log(
+      `[AUDIT] signal.reroute_approved signalId=${id} actor=${scope.userId} from=${signal.categoryId ?? "none"} to=${targetCategory.id}`,
+    );
+
+    return {
+      id,
+      status: SignalStatus.new,
+      categoryId: targetCategory.id,
+      categoryName: targetCategory.name,
+    };
+  }
+
   async approveDismiss(id: string, scope: ScopeContext) {
     if (scope.role === "viewer") {
       throw new ForbiddenException("Faqat tuman operatori yoki ma'mur tasdiqlay oladi");
@@ -1189,6 +1287,7 @@ export class SignalsService {
         dismissReviewedBy: scope.userId,
         dismissReviewedAt: now,
         dismissReviewNote: null,
+        suggestedCategoryId: null,
       },
     });
 
@@ -1231,6 +1330,7 @@ export class SignalsService {
         dismissReviewedBy: scope.userId,
         dismissReviewedAt: new Date(),
         dismissReviewNote: cleanNote,
+        suggestedCategoryId: null,
       },
     });
 

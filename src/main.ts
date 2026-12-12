@@ -335,7 +335,7 @@ async function bootstrap(): Promise<void> {
       ...NATIVE_APP_ORIGINS,
     ],
     credentials: true,
-    exposedHeaders: ["X-Total-Count"],
+    exposedHeaders: ["X-Total-Count", "Content-Disposition"],
   });
 
   app.useGlobalPipes(

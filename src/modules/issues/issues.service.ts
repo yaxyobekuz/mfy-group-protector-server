@@ -299,6 +299,7 @@ export class IssuesService {
           author: { select: { id: true, firstName: true, lastName: true } },
           citizen: { select: { id: true, firstName: true, lastName: true } },
           rejectRequestedUser: { select: { id: true, firstName: true, lastName: true } },
+          attachments: { select: { kind: true } },
           _count: { select: { comments: true, duplicates: true } },
         },
       }),
@@ -332,6 +333,9 @@ export class IssuesService {
         !CLOSED_STATUSES.includes(issue.status),
       commentCount: issue._count.comments,
       duplicateCount: issue._count.duplicates,
+      attachmentCount: issue.attachments.length,
+      photoCount: issue.attachments.filter((a) => a.kind === "photo").length,
+      videoCount: issue.attachments.filter((a) => a.kind === "video").length,
       isDuplicate: issue.duplicateOfId !== null,
       duplicateOfId: issue.duplicateOfId,
       isSuspicious: issue.isSuspicious,
@@ -382,7 +386,7 @@ export class IssuesService {
         },
         duplicateOf: { select: { id: true, publicNo: true, title: true } },
         attachments: {
-          select: { id: true, kind: true, path: true, mimeType: true, size: true },
+          select: { id: true, kind: true, path: true, mimeType: true, size: true, originalName: true },
           orderBy: { createdAt: "asc" },
         },
         signal: {

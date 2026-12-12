@@ -93,6 +93,95 @@ export const overallRateOf = (b: MetricsBucket): number => {
   return denom > 0 ? b.issuesResolved / denom : 0;
 };
 
+type Rgb = [number, number, number];
+const PCT_STOPS: Array<{ t: number; fill: Rgb; font: Rgb }> = [
+  { t: 0.0, fill: [0xff, 0xc7, 0xce], font: [0x9c, 0x00, 0x06] },
+  { t: 0.25, fill: [0xfc, 0xe4, 0xd6], font: [0x9c, 0x3d, 0x00] },
+  { t: 0.5, fill: [0xff, 0xeb, 0x9c], font: [0x9c, 0x65, 0x00] },
+  { t: 0.75, fill: [0xe2, 0xef, 0xda], font: [0x27, 0x4e, 0x13] },
+  { t: 1.0, fill: [0xc6, 0xef, 0xce], font: [0x00, 0x61, 0x00] },
+];
+
+const rgbToArgb = (rgb: Rgb): string =>
+  "FF" +
+  rgb
+    .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
+
+const lerpRgb = (a: Rgb, b: Rgb, u: number): Rgb => [
+  a[0] + (b[0] - a[0]) * u,
+  a[1] + (b[1] - a[1]) * u,
+  a[2] + (b[2] - a[2]) * u,
+];
+
+export function pctFillAndFont(rate: number | null): { fillArgb: string; fontArgb: string } {
+  if (rate === null || !Number.isFinite(rate)) {
+    return { fillArgb: "FFF1F5F9", fontArgb: "FF64748B" };
+  }
+  const r = Math.max(0, Math.min(1, rate));
+  for (let i = 0; i < PCT_STOPS.length - 1; i++) {
+    const a = PCT_STOPS[i];
+    const b = PCT_STOPS[i + 1];
+    if (r <= b.t || i === PCT_STOPS.length - 2) {
+      const u = b.t > a.t ? (r - a.t) / (b.t - a.t) : 0;
+      return {
+        fillArgb: rgbToArgb(lerpRgb(a.fill, b.fill, u)),
+        fontArgb: rgbToArgb(lerpRgb(a.font, b.font, u)),
+      };
+    }
+  }
+  return { fillArgb: "FFC6EFCE", fontArgb: "FF006100" };
+}
+
+const sumMetricBuckets = (buckets: MetricsBucket[]): MetricsBucket => {
+  const t: MetricsBucket = {
+    issuesTotal: 0,
+    issuesActive: 0,
+    issuesOverdue: 0,
+    issuesResolved: 0,
+    issuesRejected: 0,
+    issuesRejectPending: 0,
+    signalsTotal: 0,
+    signalsNew: 0,
+    signalsPending: 0,
+    signalsAttached: 0,
+    signalsDismissed: 0,
+    signalsHigh: 0,
+  };
+  for (const b of buckets) {
+    t.issuesTotal += b.issuesTotal;
+    t.issuesActive += b.issuesActive;
+    t.issuesOverdue += b.issuesOverdue;
+    t.issuesResolved += b.issuesResolved;
+    t.issuesRejected += b.issuesRejected;
+    t.issuesRejectPending += b.issuesRejectPending;
+    t.signalsTotal += b.signalsTotal;
+    t.signalsNew += b.signalsNew;
+    t.signalsPending += b.signalsPending;
+    t.signalsAttached += b.signalsAttached;
+    t.signalsDismissed += b.signalsDismissed;
+    t.signalsHigh += b.signalsHigh;
+  }
+  return t;
+};
+
+const nullableIssueRate = (b: MetricsBucket): number | null =>
+  b.issuesActive + b.issuesResolved > 0 ? issueRateOf(b) : null;
+
+const nullableOverallRate = (b: MetricsBucket): number | null =>
+  b.issuesActive + b.issuesResolved + b.signalsNew + b.signalsPending > 0
+    ? overallRateOf(b)
+    : null;
+
+const extractCellRate = (val: ExcelJS.CellValue): number | null => {
+  if (typeof val === "number") return Number.isFinite(val) ? val : null;
+  if (val && typeof val === "object" && "result" in val && typeof val.result === "number") {
+    return Number.isFinite(val.result) ? val.result : null;
+  }
+  return null;
+};
+
 const compareHonest = (
   a: { name: string; b: MetricsBucket },
   b: { name: string; b: MetricsBucket },
@@ -734,6 +823,7 @@ export class ReportsSvodService {
     colCount: number,
     isZebra: boolean,
     opts: { centerCols: number[]; leftCols: number[]; pctCols: number[]; intCols: number[] },
+    pctRates?: Record<number, number | null>,
   ): void {
     row.height = 20;
     for (let c = 1; c <= colCount; c++) {
@@ -746,8 +836,18 @@ export class ReportsSvodService {
       if (opts.centerCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "center" };
       else if (opts.leftCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
       else cell.alignment = { vertical: "middle", horizontal: "right" };
-      if (opts.pctCols.includes(c)) cell.numFmt = "0.0%";
-      else if (opts.intCols.includes(c)) cell.numFmt = "#,##0";
+      if (opts.pctCols.includes(c)) {
+        cell.numFmt = "0.0%";
+        const rate =
+          pctRates && Object.prototype.hasOwnProperty.call(pctRates, c)
+            ? pctRates[c]
+            : extractCellRate(cell.value);
+        const { fillArgb, fontArgb } = pctFillAndFont(rate);
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fillArgb } };
+        cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: fontArgb } };
+      } else if (opts.intCols.includes(c)) {
+        cell.numFmt = "#,##0";
+      }
     }
   }
 
@@ -755,6 +855,7 @@ export class ReportsSvodService {
     row: ExcelJS.Row,
     colCount: number,
     opts: { centerCols: number[]; leftCols: number[]; pctCols: number[]; intCols: number[] },
+    pctRates?: Record<number, number | null>,
   ): void {
     row.height = 22;
     for (let c = 1; c <= colCount; c++) {
@@ -765,8 +866,18 @@ export class ReportsSvodService {
       if (opts.centerCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "center" };
       else if (opts.leftCols.includes(c)) cell.alignment = { vertical: "middle", horizontal: "left" };
       else cell.alignment = { vertical: "middle", horizontal: "right" };
-      if (opts.pctCols.includes(c)) cell.numFmt = "0.0%";
-      else if (opts.intCols.includes(c)) cell.numFmt = "#,##0";
+      if (opts.pctCols.includes(c)) {
+        cell.numFmt = "0.0%";
+        const rate =
+          pctRates && Object.prototype.hasOwnProperty.call(pctRates, c)
+            ? pctRates[c]
+            : extractCellRate(cell.value);
+        const { fillArgb, fontArgb } = pctFillAndFont(rate);
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fillArgb } };
+        cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: fontArgb } };
+      } else if (opts.intCols.includes(c)) {
+        cell.numFmt = "#,##0";
+      }
     }
   }
 
@@ -839,9 +950,13 @@ export class ReportsSvodService {
         b.signalsHigh,
         { formula: `IF((D${r}+F${r}+K${r}+L${r})>0,F${r}/(D${r}+F${r}+K${r}+L${r}),0)`, result: overallRateOf(b) },
       ];
-      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
+      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts, {
+        9: nullableIssueRate(b),
+        16: nullableOverallRate(b),
+      });
     });
 
+    const totB = sumMetricBuckets(rows.map((item) => item.b));
     const endRow = startRow + rows.length - 1;
     const totRow = endRow + 1;
     const tot = ws.getRow(totRow);
@@ -856,16 +971,19 @@ export class ReportsSvodService {
       sum("F"),
       sum("G"),
       sum("H"),
-      { formula: `IF((D${totRow}+F${totRow})>0,F${totRow}/(D${totRow}+F${totRow}),0)` },
+      { formula: `IF((D${totRow}+F${totRow})>0,F${totRow}/(D${totRow}+F${totRow}),0)`, result: issueRateOf(totB) },
       sum("J"),
       sum("K"),
       sum("L"),
       sum("M"),
       sum("N"),
       sum("O"),
-      { formula: `IF((D${totRow}+F${totRow}+K${totRow}+L${totRow})>0,F${totRow}/(D${totRow}+F${totRow}+K${totRow}+L${totRow}),0)` },
+      { formula: `IF((D${totRow}+F${totRow}+K${totRow}+L${totRow})>0,F${totRow}/(D${totRow}+F${totRow}+K${totRow}+L${totRow}),0)`, result: overallRateOf(totB) },
     ];
-    this.styleTotalRow(tot, colCount, styleOpts);
+    this.styleTotalRow(tot, colCount, styleOpts, {
+      9: nullableIssueRate(totB),
+      16: nullableOverallRate(totB),
+    });
   }
 
   private buildDistrictsSheet(
@@ -975,9 +1093,13 @@ export class ReportsSvodService {
         b.signalsHigh,
         { formula: `IF((E${r}+G${r}+L${r}+M${r})>0,G${r}/(E${r}+G${r}+L${r}+M${r}),0)`, result: overallRateOf(b) },
       ];
-      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
+      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts, {
+        10: nullableIssueRate(b),
+        17: nullableOverallRate(b),
+      });
     });
 
+    const totB = sumMetricBuckets(rows.map((item) => item.b));
     const endRow = startRow + rows.length - 1;
     const totRow = endRow + 1;
     const tot = ws.getRow(totRow);
@@ -993,16 +1115,19 @@ export class ReportsSvodService {
       sum("G"),
       sum("H"),
       sum("I"),
-      { formula: `IF((E${totRow}+G${totRow})>0,G${totRow}/(E${totRow}+G${totRow}),0)` },
+      { formula: `IF((E${totRow}+G${totRow})>0,G${totRow}/(E${totRow}+G${totRow}),0)`, result: issueRateOf(totB) },
       sum("K"),
       sum("L"),
       sum("M"),
       sum("N"),
       sum("O"),
       sum("P"),
-      { formula: `IF((E${totRow}+G${totRow}+L${totRow}+M${totRow})>0,G${totRow}/(E${totRow}+G${totRow}+L${totRow}+M${totRow}),0)` },
+      { formula: `IF((E${totRow}+G${totRow}+L${totRow}+M${totRow})>0,G${totRow}/(E${totRow}+G${totRow}+L${totRow}+M${totRow}),0)`, result: overallRateOf(totB) },
     ];
-    this.styleTotalRow(tot, colCount, styleOpts);
+    this.styleTotalRow(tot, colCount, styleOpts, {
+      10: nullableIssueRate(totB),
+      17: nullableOverallRate(totB),
+    });
   }
 
   private buildPairsSheet(
@@ -1087,9 +1212,13 @@ export class ReportsSvodService {
         b.signalsDismissed,
         { formula: `IF((G${r}+I${r}+M${r}+N${r})>0,I${r}/(G${r}+I${r}+M${r}+N${r}),0)`, result: overallRateOf(b) },
       ];
-      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts);
+      this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts, {
+        11: nullableIssueRate(b),
+        17: nullableOverallRate(b),
+      });
     });
 
+    const totB = sumMetricBuckets(rows.map((item) => item.b));
     const endRow = startRow + rows.length - 1;
     const totRow = endRow + 1;
     const tot = ws.getRow(totRow);
@@ -1106,15 +1235,18 @@ export class ReportsSvodService {
       sum("H"),
       sum("I"),
       sum("J"),
-      { formula: `IF((G${totRow}+I${totRow})>0,I${totRow}/(G${totRow}+I${totRow}),0)` },
+      { formula: `IF((G${totRow}+I${totRow})>0,I${totRow}/(G${totRow}+I${totRow}),0)`, result: issueRateOf(totB) },
       sum("L"),
       sum("M"),
       sum("N"),
       sum("O"),
       sum("P"),
-      { formula: `IF((G${totRow}+I${totRow}+M${totRow}+N${totRow})>0,I${totRow}/(G${totRow}+I${totRow}+M${totRow}+N${totRow}),0)` },
+      { formula: `IF((G${totRow}+I${totRow}+M${totRow}+N${totRow})>0,I${totRow}/(G${totRow}+I${totRow}+M${totRow}+N${totRow}),0)`, result: overallRateOf(totB) },
     ];
-    this.styleTotalRow(tot, colCount, styleOpts);
+    this.styleTotalRow(tot, colCount, styleOpts, {
+      11: nullableIssueRate(totB),
+      17: nullableOverallRate(totB),
+    });
   }
 
   private buildOverdueAndSignalsSheet(
