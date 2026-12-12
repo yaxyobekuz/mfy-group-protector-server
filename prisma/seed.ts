@@ -378,6 +378,20 @@ async function main(): Promise<void> {
     console.log(`✓ Tizim egasi yaratildi: ${username} / ${password}`);
     console.log("  ⚠️ Birinchi kirgandan keyin parolni ALMASHTIRING");
   }
+
+  // Viloyat adminlarida (jumladan x_user) broadcast.send mavjudligini ta'minlash
+  const provinceAdmins = await prisma.user.findMany({
+    where: { role: "admin", scopeKind: "province", isArchived: false, isActive: true },
+    select: { id: true, permissions: true },
+  });
+  for (const adm of provinceAdmins) {
+    if (!adm.permissions.includes("broadcast.send")) {
+      await prisma.user.update({
+        where: { id: adm.id },
+        data: { permissions: [...adm.permissions, "broadcast.send"] },
+      });
+    }
+  }
 }
 
 main()

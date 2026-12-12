@@ -103,7 +103,7 @@ const LOG_CHUNK = 200;
 const BROADCAST_UPLOAD_DIR = path.resolve("/var/www/e-murojaat/uploads/broadcasts");
 
 const hasFullBroadcastPerm = (scope: ScopeContext): boolean =>
-  scope.role === "owner" || scope.permissions.includes("broadcast.send");
+  scope.role === "owner" || Boolean(scope.permissions?.includes("broadcast.send"));
 
 const validateSafeMediaPath = (mediaPath: string): string => {
   const resolved = path.resolve(mediaPath);
