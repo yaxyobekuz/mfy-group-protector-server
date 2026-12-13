@@ -363,19 +363,99 @@ const LOOKUP_REQUEST_PATTERNS = [
 
 const CIVIC_EMERGENCY_HINT = /(?:avariya|\u0430\u0432\u0430\u0440\u0438\u044f|yoril|\u0451\u0440\u0438\u043b|uzil|\u0443\u0437\u0438\u043b|yonib|\u0451\u043d\u0438\u0431|singan|\u0441\u0438\u043d\u0433\u0430\u043d|oqib|\u043e\u049b\u0438\u0431|ishlamay|\u0438\u0448\u043b\u0430\u043c\u0430\u0439|transformator|\u0442\u0440\u0430\u043d\u0441\u0444\u043e\u0440\u043c\u0430\u0442\u043e\u0440|kanalizatsiya|\u043a\u0430\u043d\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u044f|quvur|\u049b\u0443\u0432\u0443\u0440|svetsiz|\u0441\u0432\u0435\u0442\u0441\u0438\u0437|suvsiz|\u0441\u0443\u0432\u0441\u0438\u0437|gazsiz|\u0433\u0430\u0437\u0441\u0438\u0437|kundan beri|\u043a\u0443\u043d\u0434\u0430\u043d \u0431\u0435\u0440\u0438|soatdan beri|\u0441\u043e\u0430\u0442\u0434\u0430\u043d \u0431\u0435\u0440\u0438)/i;
 
+/**
+ * IQTIBOS (REPLY) VA YANGI XABARNI AJRATISH.
+ *
+ * `signals.service.ts` javob xabarini `↩️ Javob berilgan xabar: ...\n\n<yangi>`
+ * shaklida biriktiradi. Shovqin filtri va domen tekshiruvi FAQAT `newBody`
+ * ustida ishlaydi — aks holda ta'ziya/e'lon/maslahat xabari eski iqtibos
+ * ("241 da svet o'chdi") tufayli yolg'on signalga aylanardi.
+ */
+export function splitQuotedReply(raw: string): {
+  newBody: string;
+  quotedContext: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { newBody: "", quotedContext: null };
+
+  const prefixRe = /^(?:\u21a9\ufe0f?|\u21a9)\s*Javob berilgan xabar:\s*/iu;
+  if (prefixRe.test(trimmed)) {
+    const rest = trimmed.replace(prefixRe, "");
+    const dblIdx = rest.indexOf("\n\n");
+    if (dblIdx >= 0) {
+      const quoted = rest.slice(0, dblIdx).trim();
+      const body = rest.slice(dblIdx + 2).trim();
+      return { newBody: body, quotedContext: quoted || null };
+    }
+    const nlIdx = rest.indexOf("\n");
+    if (nlIdx >= 0) {
+      const quoted = rest.slice(0, nlIdx).trim();
+      const body = rest.slice(nlIdx + 1).trim();
+      return { newBody: body, quotedContext: quoted || null };
+    }
+    const tsMatch = /\s+(\[\d{2}:\d{2}\]\s*[\s\S]+)$/.exec(rest);
+    if (tsMatch && tsMatch.index > 0) {
+      return {
+        newBody: tsMatch[1].trim(),
+        quotedContext: rest.slice(0, tsMatch.index).trim() || null,
+      };
+    }
+    return { newBody: rest.trim(), quotedContext: null };
+  }
+
+  return { newBody: trimmed, quotedContext: null };
+}
+
 const AD_PROMO_PATTERNS = [
   /@[a-z0-9_]{4,}/i,
-  /(?:^|\s)(?:sotiladi|ijaraga|taksi|ish bor|reklama|sotaman|\u0441\u043e\u0442\u0438\u043b\u0430\u0434\u0438|\u0438\u0436\u0430\u0440\u0430\u0433\u0430|\u0442\u0430\u043a\u0441\u0438|\u0438\u0448 \u0431\u043e\u0440|\u0440\u0435\u043a\u043b\u0430\u043c\u0430|\u0441\u043e\u0442\u0430\u043c\u0430\u043d)(?:$|\s|[.,!?])/i,
+  /(?:^|\s)(?:taksi|ish bor|\u0442\u0430\u043a\u0441\u0438|\u0438\u0448 \u0431\u043e\u0440)(?:$|\s|[.,!?])/i,
 ];
+
+const HARD_AD_PROMO_RE =
+  /(?:сотилади|сотаман|sotiladi|sotaman|ижарага|ijaraga|ишга\s+таклиф|ishga\s+taklif|ма[к]+а\s*поя|makka\s*poya|ем-?хашак|ажри[қк]\s*[ўу]т|ajriq\s*o'?t|реклама|reklama|арзон\s+нархда|arzon\s+narxda|буюртма\s+беринг|buyurtma\s+bering)/iu;
+
+const OBITUARY_RE =
+  /(?:та[ъ']?зия|taziya|ta'ziya|вафот\s+(?:этди|қилди|килди)|vafot\s+(?:etdi|qildi)|инна\s+лилла[ҳх]|inna\s+lillahi|жаноза|janoza|охирати\s+обод|oxirati\s+obod)/iu;
+
+const HURMATLI_ADDR_RE =
+  /(?:[ҳх]урматли|[hx]urmatli)\s+(?:фу[қк][ао]ролар|а[ҳх]оли|[ҳх]ам[қк]ишло[қк]лар|ма[ҳх]алладошлар|исте[ъ']?молчилар|fuq[ao]rolar|aholi|hamqishloqlar|ma[hx]alladoshlar|iste'?molchilar)/iu;
+
+const OFFICIAL_NOTICE_CUE_RE =
+  /(?:мажлис|йи[ғг]илиш|majlis|yig'?ilish|запас\s+[қк]илиб|zapas\s+qilib|эртага.{0,45}(?:[ўу]чирилади|т[ўу]хтатилади)|ertaga.{0,45}(?:o'?chiriladi|to'?xtatiladi)|та[ъ']?мирлаш\s+ишлари|ta'?mirlash\s+ishlari|профилактика|profilaktika|ва[қк]тинча\s+(?:т[ўу]хтатилади|[ўу]чирилади)|vaqtincha\s+(?:to'?xtatiladi|o'?chiriladi)|ого[ҳх]лантириш|ogohlantirish|фойдаланманг|foydalanmang|э[ъ']?лон|e'?lon|[қк]арздорлик|qarzdorlik)/iu;
+
+const SAFETY_POSTER_RE =
+  /(?:[қк][ўу]лбола.{0,45}фойдаланманг|qo'?lbola.{0,45}foydalanmang|ис\s+газидан\s+э[ҳх]тиёт|is\s+gazidan\s+ehtiyot|ён[ғг]ин\s+хавфсизлиги\s+[қк]оидалари|yong'?in\s+xavfsizligi\s+qoidalari)/iu;
+
+const STAFF_INTERNAL_RE =
+  /(?:ма[ъ']?лумотини\s+ташайлар|ma'?lumotini\s+tashaylar|р[ўу]йхатни\s+ташланг|ro'?yxatni\s+tashlang)/iu;
+
+const LOST_AND_FOUND_RE =
+  /(?:эгаси.{0,40}олиб\s+кет|egasi.{0,40}olib\s+ket|топиб\s+олинди|topib\s+olindi|й[ўу][қк]олган.{0,40}топилди|yo'?qolgan.{0,40}topildi)/iu;
+
+const PHONE_CONTACT_RE = /(?:\+?\d[\d\s\-()]{6,}\d|\[TEL\])/i;
+const AGENCY_CONTACT_WORD_RE =
+  /(?:ало[қк]а\s*б[ўу]лими|aloqa\s*bo'?limi|вайфай|wi-?fi|диспетчер|dispetcher|электрик|elektrik|газчи|gazchi|сувчи|suvchi)/iu;
+const OWN_PROBLEM_VERB_RE =
+  /(?:й[ўу][қк]|йок|yo'?q|yuq|[ўу]чди|o'?chdi|uchdi|ёрилди|yorildi|узилди|uzildi|ишламаяпти|ишламайди|ishlamayapti|ishlamaydi|о[қк]япти|о[қк]иб|oqyapti|oqib|келмаяпти|kelmayapti|чи[қк]маяпти|chiqmayapti|авария|avariya|т[ўу]либ|to'?lib|бузилган|buzilgan)/iu;
+
+const PEER_CALL_ADVICE_RE =
+  /(?:(?:тел(?:ефон)?|tel(?:efon)?)\s*(?:[қк]илинг|[қк]инг|[қк]илилар|qiling|kiling|qing|king|qililar|kililar)|[қк][ўу]н[ғг]иро[қк]\s*[қк]илинг|qo'?ng'?iroq\s*qiling|номери\s*борми|ра[қк]амини\s*беринг|nomeri\s*bormi|raqamini\s*bering)/iu;
+const OWN_OUTAGE_CLAIM_RE =
+  /(?:(?:бизда|bizda|к[ўу]чамизда|ko'?chamizda|уйимизда|uyimizda).{0,35}(?:й[ўу][қк]|йок|yo'?q|yuq|[ўу]чди|o'?chdi|ишламаяпти|ishlamayapti|чи[қк]маяпти|chiqmayapti))/iu;
+
+const POSITIVE_STATUS_RE =
+  /(?:сув\s+(?:чи[қк]ди|келди|бериляпти|берилябди|уланди)|suv\s+(?:chiqdi|keldi|berilyapti|berilyabdi|ulandi)|свет\s+(?:ёнди|енди|келди|бор-?у|бору)|светни\s+[ўу]чиришгани\s+й[ўу][қк]|svet\s+(?:yondi|keldi|bor-?u|boru)|svetni\s+o'?chirishkani\s+yo'?q?|газ\s+(?:келди|яхши|бор-?у|бору)|gaz\s+(?:keldi|yaxshi|bor-?u|boru)|(?:мусур|мусор|ахлат)\s*машина.{0,45}(?:юрибди|келди|кирди)|(?:musur|musor|axlat)\s*mashina.{0,45}(?:yuribdi|keldi|kirdi))/iu;
+const OTHER_OUTAGE_NEGATION_RE =
+  /(?:[ҳх]али\s*[ҳх]ам\s*й[ўу][қк]|hali\s*ham\s*yo'?q|(?:лекин\s+)?бизда\s+(?:й[ўу][қк]|[ўу]чди|чи[қк]маяпти)|(?:lekin\s+)?bizda\s+(?:yo'?q|o'?chdi|chiqmayapti)|(?:ток|свет)\s+(?:й[ўу][қк]|[ўу]чди)|(?:tok|svet)\s+(?:yo'?q|o'?chdi|uchdi)|сув\s+(?:й[ўу][қк]|чи[қк]маяпти)|suv\s+(?:yo'?q|chiqmayapti)|газ\s+(?:й[ўу][қк]|йук)|gaz\s+(?:yo'?q|yuq))/iu;
+
+const DETAIL_ANCHOR_RE =
+  /(?:\d+|к[ўу]ча|ko'?cha|дом|dom|уй|uy|мфй|mfy|ма[ҳх]алла|mahalla|тп|tp|соат|soat|кун|kun|[ҳх]афта|hafta|ой|oy|бола|bola|мактаб|maktab|бо[ғг]ча|bog'?cha|ён[ғг]ин|yong'?in|авария|avariya|ёрил|yoril|портла|portla|тошди|toshdi|о[қк]япти|oqyapti)/iu;
 
 const FAILURE_DETAIL_HINT = /(?:kundan beri|\u043a\u0443\u043d\u0434\u0430\u043d \u0431\u0435\u0440\u0438|soatdan beri|\u0441\u043e\u0430\u0442\u0434\u0430\u043d \u0431\u0435\u0440\u0438|haftadan beri|\u04b3\u0430\u0444\u0442\u0430\u0434\u0430\u043d \u0431\u0435\u0440\u0438|yorildi|\u0451\u0440\u0438\u043b\u0434\u0438|uzildi|\u0443\u0437\u0438\u043b\u0434\u0438|yonib|\u0451\u043d\u0438\u0431|singan|\u0441\u0438\u043d\u0433\u0430\u043d|oqib|\u043e\u049b\u0438\u0431|avariya|\u0430\u0432\u0430\u0440\u0438\u044f|ishlamayapti|\u0438\u0448\u043b\u0430\u043c\u0430\u044f\u043f\u0442\u0438|to['\u02bc]?lib|\u0442\u045e\u043b\u0438\u0431|bosdi|\u0431\u043e\u0441\u0434\u0438|yomon|\u0451\u043c\u043e\u043d|buzilgan|\u0431\u0443\u0437\u0438\u043b\u0433\u0430\u043d)/i;
 
 const PURE_INQUIRY_PATTERNS = [
-  /(?:o['\u02bc]?chadimi|\u045e\u0447\u0430\u0434\u0438\u043c\u0438|o['\u02bc]?chdimi|\u045e\u0447\u0434\u0438\u043c\u0438|yonamikin|\u0451\u043d\u0430\u043c\u0438\u043a\u0438\u043d|yonadimi|\u0451\u043d\u0430\u0434\u0438\u043c\u0438|qachon keladi|kchon keladi|\u049b\u0430\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|\u043a\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|xabar yo['\u02bc]?qmi|\u0445\u0430\u0431\u0430\u0440 \u0439\u045e\u049b\u043c\u0438|nma boldi|nima bo['\u02bc]?ldi|\u043d\u0438\u043c\u0430 \u0431\u045e\u043b\u0434\u0438|keladimi|\u043a\u0435\u043b\u0430\u0434\u0438\u043c\u0438|beriladimi|\u0431\u0435\u0440\u0438\u043b\u0430\u0434\u0438\u043c\u0438|yoqildimi|\u0451\u049b\u0438\u043b\u0434\u0438\u043c\u0438|ishlayaptimi|\u0438\u0448\u043b\u0430\u044f\u043f\u0442\u0438\u043c\u0438)/i,
+  /(?:o['\u02bc]?chadimi|\u045e\u0447\u0430\u0434\u0438\u043c\u0438|o['\u02bc]?chdimi|o['\u02bc]?chtimi|o['\u02bc]?chganmi|\u045e\u0447\u0434\u0438\u043c\u0438|\u045e\u0447\u0442\u0438\u043c\u0438|\u0443\u0447\u0442\u0438\u043c\u0438|\u045e\u0447\u0433\u0430\u043d\u043c\u0438|\u0443\u0447\u0433\u0430\u043d\u043c\u0438|yonamikin|\u0451\u043d\u0430\u043c\u0438\u043a\u0438\u043d|yonadimi|\u0451\u043d\u0430\u0434\u0438\u043c\u0438|qachon keladi|kchon keladi|\u049b\u0430\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|\u043a\u0447\u043e\u043d \u043a\u0435\u043b\u0430\u0434\u0438|xabar yo['\u02bc]?qmi|\u0445\u0430\u0431\u0430\u0440 \u0439\u045e\u049b\u043c\u0438|nma boldi|nima bo['\u02bc]?ldi|\u043d\u0438\u043c\u0430 \u0431\u045e\u043b\u0434\u0438|keladimi|\u043a\u0435\u043b\u0430\u0434\u0438\u043c\u0438|beriladimi|\u0431\u0435\u0440\u0438\u043b\u0430\u0434\u0438\u043c\u0438|yoqildimi|\u0451\u049b\u0438\u043b\u0434\u0438\u043c\u0438|ishlayaptimi|\u0438\u0448\u043b\u0430\u044f\u043f\u0442\u0438\u043c\u0438)/i,
 ];
-
-const SHORT_EMERGENCY_WORDS_RE =
-  /(?:svet|sivet|sivot|tok|elektr|gaz|suv|yong['\u02bc]?in|avariya|quvur|свет|сивет|ток|электр|газ|сув|авария|ёнғин|ёнгин|қувур|кувур)/i;
 
 const AWARENESS_OR_DELIVERY_PATTERNS: readonly RegExp[] = [
   /(?:diqqat|диққат|диккат|ogoh\s+bo'?ling?|ого[ҳх]\s+б[ўу]лин[г]?).*(?:firibgar|фирибгар|фиробгар|kiber|кибер|apk|карта|karta)/i,
@@ -386,29 +466,63 @@ const AWARENESS_OR_DELIVERY_PATTERNS: readonly RegExp[] = [
 ];
 
 const BOT_REPLY_ECHO_RE = /(?:@e_murojaat_bot|mas['\u02bb\u02bc\u2018\u2019]?ul\s+tashkilot\s*:)/iu;
-const METAN_DRIVER_RE = /(?:метан|metan|заправка|zapravka|метанчи|очеред)/iu;
-const HOUSEHOLD_CONTEXT_RE = /(?:дом|уй|махалла|мфй|кўча|куча|балон|баллон|хонадон|uy|mahalla|ko['\u02bb\u02bc\u2018\u2019]?cha|balon|xonadon)/iu;
-const PLANNED_OUTAGE_NOTICE_RE = /(?:ҳурматли\s+(?:фуқаролар|аҳоли|истеъмолчилар)|hurmatli\s+(?:fuqarolar|aholi|iste['\u02bb\u02bc\u2018\u2019]?molchilar)|таъмирлаш\s+ишлари\s+муносабати|ta['\u02bb\u02bc\u2018\u2019]?mirlash\s+ishlari\s+munosabati|профилактика\s+ишлари|вақтинча\s+тўхтатилади|vaqtincha\s+to['\u02bb\u02bc\u2018\u2019]?xtatiladi)/iu;
+const METAN_DRIVER_RE =
+  /(?:метан|metan|заправка|zapravka|метанчи|учирит|очрид|очеред|ochered|ochrid|uchirit|стрелка\s*оч|strelka\s*och|газ\s*[қк]уйиш|газда\s*ким\s*бор|gazda\s*kim\s*bor)/iu;
+const HOUSEHOLD_CONTEXT_RE =
+  /(?:домда|уйда|хонадон|к[ўу]чада|газ\s*бал?лон|газбалон|uyimizda|domda|xonadon|ko'?chada|gaz\s*balon|gazbalon)/iu;
+const PLANNED_OUTAGE_NOTICE_RE =
+  /(?:та[ъ']?мирлаш\s+ишлари\s+муносабати|ta'?mirlash\s+ishlari\s+munosabati|профилактика\s+ишлари|ва[қк]тинча\s+т[ўу]хтатилади|vaqtincha\s+to'?xtatiladi|сувни\s+запас\s+[қк]илиб|suvni\s+zapas\s+qilib)/iu;
 
-function detectHeuristicNoise(raw: string): NoiseReason | null {
-  const trimmed = raw.trim().replace(/[\u2018\u2019\u02bc`]/g, "'");
+function detectHeuristicNoise(rawBody: string): NoiseReason | null {
+  const trimmed = rawBody.trim().replace(/[\u2018\u2019\u02bb\u02bc`]/g, "'");
   if (!trimmed) return "matn-yo'q";
   if (BOT_REPLY_ECHO_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (OBITUARY_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (HARD_AD_PROMO_RE.test(trimmed)) return "reklama-elon";
   if (PLANNED_OUTAGE_NOTICE_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (HURMATLI_ADDR_RE.test(trimmed) && OFFICIAL_NOTICE_CUE_RE.test(trimmed)) {
+    return "e'lon-ogohlantirish";
+  }
+  if (SAFETY_POSTER_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (STAFF_INTERNAL_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (LOST_AND_FOUND_RE.test(trimmed)) return "e'lon-ogohlantirish";
   if (METAN_DRIVER_RE.test(trimmed) && !HOUSEHOLD_CONTEXT_RE.test(trimmed)) {
     return "reklama-elon";
-  }
-  if (trimmed.length < 15 && !SHORT_EMERGENCY_WORDS_RE.test(trimmed)) {
-    return "qisqa-rozilik";
   }
   if (AWARENESS_OR_DELIVERY_PATTERNS.some((re) => re.test(trimmed))) {
     return "e'lon-ogohlantirish";
   }
+  if (
+    trimmed.length < 90 &&
+    PHONE_CONTACT_RE.test(trimmed) &&
+    AGENCY_CONTACT_WORD_RE.test(trimmed) &&
+    !OWN_PROBLEM_VERB_RE.test(trimmed)
+  ) {
+    return "telefon-sorov";
+  }
+  if (
+    trimmed.length < 120 &&
+    PEER_CALL_ADVICE_RE.test(trimmed) &&
+    !OWN_OUTAGE_CLAIM_RE.test(trimmed)
+  ) {
+    return "telefon-sorov";
+  }
   if (LOOKUP_REQUEST_PATTERNS.some((re) => re.test(trimmed))) return "telefon-sorov";
+  if (POSITIVE_STATUS_RE.test(trimmed) && !OTHER_OUTAGE_NEGATION_RE.test(trimmed)) {
+    return "hal-qilingan";
+  }
   if (!CIVIC_EMERGENCY_HINT.test(trimmed) && AD_PROMO_PATTERNS.some((re) => re.test(trimmed))) {
     return "reklama-elon";
   }
-  if (trimmed.length <= 80 && !FAILURE_DETAIL_HINT.test(trimmed) && PURE_INQUIRY_PATTERNS.some((re) => re.test(trimmed))) {
+  const bodyNoTs = trimmed.replace(/\[\d{2}:\d{2}\]\s*/g, "").trim();
+  if (bodyNoTs.length < 18 && !DETAIL_ANCHOR_RE.test(bodyNoTs)) {
+    return "qisqa-rozilik";
+  }
+  if (
+    bodyNoTs.length <= 80 &&
+    !FAILURE_DETAIL_HINT.test(bodyNoTs) &&
+    PURE_INQUIRY_PATTERNS.some((re) => re.test(bodyNoTs))
+  ) {
     return "oddiy-savol";
   }
   return null;
@@ -419,12 +533,13 @@ export function isNoiseSignal(raw: string): boolean {
 }
 
 export function detectNoise(rawText: string): NoiseReason | null {
-  const text = normalize(rawText);
+  const { newBody } = splitQuotedReply(rawText);
+  const text = normalize(newBody);
 
   // ── 1. MATN YO'QMI ──────────────────────────────────────────────
   // ⚠️ Emoji, stiker izohi, faqat raqam — promptdagi 3-holat.
   if (letterCount(text) < 2) return "matn-yo'q";
-  const heuristic = detectHeuristicNoise(rawText);
+  const heuristic = detectHeuristicNoise(newBody);
   if (heuristic) return heuristic;
 
   // ── 2. FAQAT HAVOLAMI ───────────────────────────────────────────

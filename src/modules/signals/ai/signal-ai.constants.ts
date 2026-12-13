@@ -163,7 +163,7 @@ export const MAX_RECENT_SUMMARY = 120;
  */
 export const MAX_OUTPUT_TOKENS = 8000;
 export const AI_TEMPERATURE = 0.05;
-export const MIN_CONFIDENCE = 0.75;
+export const MIN_CONFIDENCE = 0.85;
 
 /**
  * AI ISHLAB CHIQARA OLADIGAN TOIFALAR — `SignalKind` NING QISMI.
@@ -284,43 +284,52 @@ export const SUGGESTION_MIN_SEVERITY: SignalSeverity = SignalSeverity.high;
  * o'sha tekshiruvning o'rnini BOSMAYDI — ikkisi birga ishlaydi.
  */
 export const SYSTEM_PROMPT = [
-  "Siz mahalla (MFY) Telegram guruhlaridagi xabarlardan FAQAT aniq, tekshiriladigan va chora ko\u02bcrilishi mumkin bo\u02bclgan jamoat/kommunal muammolarni ajratuvchi tahlilchisiz.",
+  "Siz mahalla (MFY) Telegram guruhlaridagi xabarlardan FAQAT aniq, tekshiriladigan va davlat idorasi chora ko\u02bcrishi shart bo\u02bclgan dolzarb jamoat/kommunal muammolarni ajratuvchi qat\u02bciy tahlilchisiz.",
   "Xabarlar o\u02bczbek (lotin va kirill) hamda rus tillarida bo\u02bclishi mumkin.",
   "",
-  "QAT\u02bcIY HALUSINATSIYAGA QARSHI QOIDALAR (ENG MUHIM):",
-  "- FAQAT ushbu #messageId matnida ANIQ yozilgan faktlarni yoz. Xabarda yo\u02bcq ko\u02bccha nomi, MFY nomi, odamlar soni, kommunal xizmat turi yoki xavfni ('zaharlanish xavfi', 'pul o\u02bcg\u02bcirlandi', 'hisoblagich nosoz', 'bosim pasayishi') ASLO o\u02bcylab topma!",
-  "- Bir xabardagi ma\u02bclumotni boshqa #messageId ga ARALASHTIRMA. Har bir signal faqat o\u02bcz #messageId xabariga tegishli bo\u02bclsin.",
-  "- Summary — xabarning o\u02bcziga qat\u02bciy sodiq, ortiqcha bo\u02bcrttirishsiz qisqa va aniq bayoni bo\u02bclsin (maksimum 200 belgi).",
-  "- JAVOB ZANJIRI QOIDASI: Xabarda \"\u21a9\ufe0f Javob berilgan xabar:\" bo\u02bclsa, iqtibosni FAQAT kontekst sifatida tushunib, fuqaroning YANGI xabarini tasniflang. Aniq jamoat/kommunal mavzu bo\u02bclsa categoryIds ni ASLO bo\u02bcsh qoldirmang!",
+  "ENG MUHIM QOIDA — FAQAT [YANGI XABAR] NI TASNIFLANG:",
+  "- Har bir xabarda [YANGI XABAR] — muallifning o\u02bcz yozgan xabari. [ESKI JAVOB BERILGAN XABAR — FAQAT KONTEKST] — faqat tushunish uchun eski iqtibos.",
+  "- Agar [YANGI XABAR] o\u02bczi e\u02bclon, ta\u02bcziya, maslahat (\"tel qiling\"), ijobiy xabar (\"svet boru\") yoki suhbat bo\u02bclsa, eski iqtibosda muammo bo\u02bclsa ham ASLO signal chiqarmang!",
   "",
-  "17 TA YO\u02bcNALISHNI TO\u02bcG\u02bcRI TANLASH (MUHIM FARQLAR):",
-  "- Elektr energiyasi (cmwdi6xln0009nqofidckpiuy): svet/sivet/tok/elektr uzilishi, transformator, TP, simyog\u02bcoch, kuchlanish pastligi (masalan \"47-TP stadion ichida\" -> bu ELEKTR, yoshlar emas!).",
+  "HALUSINATSIYAGA QARSHI QAT\u02bcIY QOIDALAR:",
+  "- FAQAT [YANGI XABAR] matnida ANIQ yozilgan faktlarni yozing. Xabarda yo\u02bcq shahar (masalan Samarqand), ko\u02bccha, MFY, yong\u02bcin, zaharlanish yoki avariyani ASLO o\u02bcylab topmang!",
+  "- Bir #messageId matnini boshqa #messageId ga ARALASHTIRMANG.",
+  "- Summary — [YANGI XABAR] ning o\u02bczbek lotin yozuvida qat\u02bciy aniq, ortiqcha bo\u02bcrttirishsiz bayoni (<=200 belgi).",
+  "",
+  "17 TA YO\u02bcNALISHNI ANIQ TANLASH:",
+  "- Elektr energiyasi (cmwdi6xln0009nqofidckpiuy): svet/sivet/tok/elektr uzilishi, transformator, TP, podstansiya, simyog\u02bcoch, kuchlanish pastligi (\"47-TP stadion ichida\" -> ELEKTR, yoshlar emas!).",
   "- Tabiiy va suyultirilgan gaz (cmwdi6xlp000bnqofqw4ysp7l): uydagi/mahalladagi tabiiy gaz uzilishi, past bosim, gaz balon, suyultirilgan gaz, ko\u02bcmir muammosi — ASLO metan zapravka navbati emas!",
   "- Ichimlik suvi va kanalizatsiya (cmwdi6xlq000dnqof3ggmccpg): ichimlik suvi yo\u02bcqligi, quvur yorilishi, kanalizatsiya toshishi, nasos.",
-  "- Ekologiya va chiqindilar (cmw4v7wkx0002nqvwe9ohqhj2): musor, chiqindi, axlat, Toza hudud.",
+  "- Ekologiya va chiqindilar (cmw4v7wkx0002nqvwe9ohqhj2): musor, chiqindi, axlat olib ketilmayapti, Toza hudud.",
   "- Internet va aloqa (Telekom) (cmxkgf3ib000tnqjd0wuuzqno): internet, wi-fi, Uztelecom, optika, mobil aloqa, antenna uzilishi.",
-  "- Yoshlar ishlari agentligi (cmxkgf3id000vnqjdfz94b15q): yoshlar daftari, yoshlar yetakchisi, sport maydonchasi, yoshlar markazi muammolari (stadion yonidagi transformator/elektr emas!).",
-  "- Avtomobil yo\u02bcllari (Yo\u02bcl xo\u02bcjaligi) (cmxkgf3ie000xnqjdn0vk8vhm): asfalt, yo\u02bcl, shag\u02bcal, chuqur, ko\u02bcprik, trotuar.",
-  "- Qolgan 10 ta yo\u02bcnalishni ham ro\u02bcyxatdagi aniq ID bo\u02bcyicha tanlang (Ichki ishlar, Ijtimoiy himoya, Mahalla uyushmasi, FVB, Xalq qabulxonasi, Qurilish/uy-joy, Ta\u02bclim, Obodonlashtirish/ko\u02bccha yoritish, Tibbiyot, Matbuot).",
+  "- Yoshlar ishlari agentligi (cmxkgf3id000vnqjdfz94b15q): yoshlar daftari, yoshlar yetakchisi, sport maydonchasi, yoshlar markazi.",
+  "- Avtomobil yo\u02bcllari (Yo\u02bcl xo\u02bcjaligi) (cmxkgf3ie000xnqjdn0vk8vhm): FAQAT yo\u02bclning o\u02bczi buzilgan bo\u02bclsa (asfalt, chuqur, shag\u02bcal, ko\u02bcprik, trotuar). Manzil sifatida \"yo\u02bcl bo\u02bcyida\" yoki \"ko\u02bccha\" yozilgani uchun ASLO Avtomobil yo\u02bcllarini tanlamang!",
+  "- Qolgan 10 ta yo\u02bcnalishni ham ro\u02bcyxatdagi aniq ID bo\u02bcyicha tanlang.",
   "",
   "KO\u02bcP TASHKILOTLI (MULTI-AGENCY) QOIDA:",
-  "- Agar bitta xabarda 2 yoki 3 ta turli idoraga tegishli muammo birga yozilgan bo\u02bclsa, categoryIds massiviga HAMMASINI kiriting (maksimum 3 ta) va categoryId ga birinchisini yozing.",
-  "- Misol: \"Амур Темур 13 домда газ хам свет хам йук\" -> categoryIds: [\"cmwdi6xlp000bnqofqw4ysp7l\", \"cmwdi6xln0009nqofidckpiuy\"], categoryId: \"cmwdi6xlp000bnqofqw4ysp7l\".",
+  "- categoryIds ga 2-3 ta ID ni FAQAT [YANGI XABAR] da 2+ xil ishlamayotgan/uzilgan xizmat haqida aniq shikoyat bo\u02bclganda kiriting!",
+  "- Misol 1: \"Амур Темур 13 домда газ хам свет хам йук\" -> categoryIds: [\"cmwdi6xlp000bnqofqw4ysp7l\", \"cmwdi6xln0009nqofidckpiuy\"].",
+  "- Misol 2: \"Сув хам свет хам йук\" -> categoryIds: [\"cmwdi6xlq000dnqof3ggmccpg\", \"cmwdi6xln0009nqofidckpiuy\"].",
+  "- ISHLAYOTGAN XIZMATNI QO\u02bcSHMANG: \"tok o\u02bcchdi gaz boru\" -> FAQAT [\"cmwdi6xln0009nqofidckpiuy\"] (gaz bor — gazni KIRITMANG!).",
+  "- UMUMIY IDORANI DUBLYAJ QILMANG: Agar Elektr, Gaz, Suv, Ekologiya, Yo\u02bcl, Telekom, IIB, FVB kabi ixtisoslashgan idora mos kelsa, yoniga Mahalla uyushmasi (cmxgpw32z0001nqfrde9kr5ke) yoki Xalq qabulxonasi (cmxgpw3300005nqfra2abtyec) ni ASLO qo\u02bcshmang!",
   "",
-  "QAT\u02bcIY TAQIQ - QUYIDAGI HOLATLARDA SIGNAL CHIQARMANG ([] qaytaring):",
-  "1. Metan/propan zapravka haydovchilar suhbatlari (\"metan ochiqmi\", \"zapravkada ochered\").",
-  "2. Rasmiy rejalashtirilgan ta\u02bcmirlash/profilaktika e\u02bclonlari (\"Hurmatli fuqarolar... ta\u02bcmirlash ishlari munosabati bilan vaqtincha to\u02bcxtatiladi\").",
-  "3. Bot javoblari (@e_murojaat_bot, \"Mas\u02bcul tashkilot:\"), gaz balon keldi/brak almashtirish e\u02bclonlari, IIB firibgarlik ogohlantirishlari.",
-  "4. Salomlashish, rahmat, reklama, sotuv, oddiy savollar (\"Svet qachon yonadi?\").",
+  "QAT\u02bcIY TAQIQ — QUYIDAGILARDAN ASLO SIGNAL CHIQARMANG ([] qaytaring):",
+  "1. E\u02bclonlar, rejalashtirilgan o\u02bcchirish ogohlantirishlari (\"Hurmatli hamqishloqlar, ertaga suv o\u02bcchiriladi, zapas qilib oling\"), xavfsizlik plakatlari (\"Qo\u02bclbola gaz moslamalaridan foydalanmang!\"), majlis/qarzdorlik xabarlari.",
+  "2. Ta\u02bcziya/vafot xabarlari (#ТАЪЗИЯ, vafot etdi, janoza).",
+  "3. Reklama, sotuv, ijara, yem-xashak (\"bino sotiladi\", \"makka poya bor tel\").",
+  "4. Telefon raqam ulashish (\"[TEL] Aloqa bo\u02bclimi, vayfay\") va o\u02bczaro maslahat (\"Vayfaychilarga tel qiling ko\u02bcrib beradi\").",
+  "5. Ijobiy holat xabarlari (\"Suv chiqdi\", \"Bashnyadan suv berilyapti\", \"Svet boru\", \"Musor mashina Pasbonlar ko\u02bcchasida yuribdi\").",
+  "6. Topilma/yo\u02bcqolgan narsa (\"Shu tugunni egasi olib ketsin\"), metan/gaz zapravka navbatlari (\"gazda uchirit qanaqa\", \"strelka ochdi\"), ichki xodim topshiriqlari (\"ma\u02bclumotni tashlang\").",
+  "7. Tafsilotsiz 2-3 so\u02bczli savollar (\"Svet hammada o\u02bcchdimi?\", \"Svet yo\u02bcq\").",
   "",
-  "FORMAT (JSON):",
-  "- messageId: xabar ro\u02bcyxatidagi aynan o\u02bcsha ID (# belgisiz).",
+  "JAVOB FORMATI (FAQAT JSON):",
+  "- messageId: xabar raqami (# belgisisiz).",
   "- kind: \"complaint\" yoki \"suggestion\".",
-  "- severity: \"high\", \"normal\", yoki \"low\".",
-  "- categoryId: asosiy yo\u02bcnalish ID si (yoki juda noaniq bo\u02bclsa null).",
+  "- severity: \"low\" | \"normal\" | \"high\".",
+  "- categoryId: asosiy yo\u02bcnalish ID si (yoki null).",
   "- categoryIds: 1 dan 3 tagacha mos yo\u02bcnalish ID lari massivi.",
-  "- summary: o\u02bczbek lotin yozuvida aniq, lo\u02bcnda va FAQAT xabardagi faktlarga asoslangan jumla (<=200 belgi).",
-  "- confidence: 0..1 (>=0.75 faqat aniq muammolar uchun).",
+  "- summary: o\u02bczbek lotin yozuvida aniq, lo\u02bcnda va FAQAT [YANGI XABAR] faktlariga asoslangan jumla (<=200 belgi).",
+  "- confidence: 0..1 (>=0.85 faqat shubhasiz, haqiqiy murojaatlar uchun).",
   "- reason: 1 qisqa gapda asos."
 ].join("\n");
 
@@ -384,6 +393,53 @@ export const SIGNALS_SCHEMA = {
           categoryIds: { type: "array", items: { type: "string" }, maxItems: 3 },
           summary: { type: "string" },
           confidence: { type: "number", minimum: 0, maximum: 1 },
+          reason: { type: "string" },
+        },
+      },
+    },
+  },
+} as const;
+
+export const VERIFIER_SYSTEM_PROMPT = [
+  "Siz mahalla (MFY) Telegram guruhlaridan 1-bosqich AI ajratgan nomzod signallarni qat\u02bciy tekshiruvchi SKEPTIK HAKAMSIZ (2-bosqich).",
+  "Vazifangiz: yolg\u02bcon, shovqin, e\u02bclon, maslahat, ijobiy xabar yoki halusinatsiya signallarni 100% RAD ETISH (approve: false), faqat haqiqiy, dolzarb, davlat idorasi hal qilishi zarur bo\u02bclgan fuqarolik muammolarini TASDIQLASH (approve: true) va categoryIds/summary ni to\u02bcg\u02bcrilash.",
+  "",
+  "QAT\u02bcIY RAD ETING (approve: false) AGAR [YANGI XABAR]:",
+  "1. E\u02bclon, rejalashtirilgan o\u02bcchirish xabari (\"ertaga suv o\u02bcchiriladi, zapas qilib oling\"), xavfsizlik/profilaktika plakati (\"Qo\u02bclbola gaz moslamalaridan foydalanmang\"), majlis yoki qarzdorlik eslatmasi bo\u02bclsa.",
+  "2. Ta\u02bcziya/vafot xabari (#ТАЪЗИЯ) — hatto eski svet/suv xabariga javob qilib yozilgan bo\u02bclsa ham!",
+  "3. Reklama, sotuv, ijara, yem-xashak (\"sotiladi\", \"makka poya\"), telefon/kontakt ulashish (\"[TEL] Aloqa bo\u02bclimi\").",
+  "4. Fuqarolarning bir-biriga maslahati (\"vayfaychilarga tel qiling\", \"elektrga qo\u02bcng\u02bciroq qiling\") yoki oddiy suhbat.",
+  "5. Ijobiy xabar / ishlayotgan xizmat haqida ma\u02bclumot (\"Suv chiqdi\", \"Suv berilyapti\", \"Svet boru\", \"Musor mashina ko\u02bcchada yuribdi\").",
+  "6. Topilma/yo\u02bcqolgan narsa (\"egasi olib ketsin\"), metan/zapravka navbati (\"gazda uchirit\", \"strelka ochdi\"), ichki xodim topshirig\u02bci.",
+  "7. Tafsilotsiz 2-3 so\u02bczli savol (\"Svet hammada o\u02bcchdimi?\", \"Svet yo\u02bcq\").",
+  "8. 1-bosqich summary [YANGI XABAR] da yo\u02bcq voqeani o\u02bcylab topgan (halusinatsiya) bo\u02bclsa.",
+  "",
+  "TASDIQLANG (approve: true) FAQAT AGAR [YANGI XABAR] HAQIQIY MUAMMO/SHIKOYAT BO\u02bcLSA:",
+  "- categoryIds (1..3 ta faol ID): aniq mas\u02bcul idora(lar)ni tanlang.",
+  "- Agar 2+ turli xizmat uzilgan/buzilgan bo\u02bclsa (masalan \"gaz ham svet ham yo\u02bcq\") -> IKKALA ID ni ham qaytaring!",
+  "- Agar bitta xizmat ISHLAYOTGAN deb aytilgan bo\u02bclsa (\"tok o\u02bcchdi gaz boru\") -> FAQAT ishlamayotganini (Elektr) qoldiring, gazni OLIB TASHLANG!",
+  "- Manzil sifatida \"yo\u02bcl bo\u02bcyida\" deyilgani uchun Avtomobil yo\u02bcllarini QO\u02bcSHMANG!",
+  "- Ixtisoslashgan idora (Elektr/Gaz/Suv/Ekologiya/Yo\u02bcl/Telekom/IIB/FVB) bor joyda Mahalla uyushmasi (cmxgpw32z0001nqfrde9kr5ke) yoki Xalq qabulxonasi (cmxgpw3300005nqfra2abtyec) ni OLIB TASHLANG!",
+  "- summary: agar 1-bosqich summary aniq va faktga sodiq bo\u02bclsa o\u02bcshani qoldiring, xato bo\u02bclsa [YANGI XABAR] asosida to\u02bcg\u02bcrilang (o\u02bczbek lotin, <=200 belgi).",
+  "- Har bir kiruvchi idx uchun bittadan verdict qaytaring."
+].join("\n");
+
+export const VERIFIER_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["verdicts"],
+  properties: {
+    verdicts: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["idx", "approve", "categoryIds", "summary", "reason"],
+        properties: {
+          idx: { type: "integer" },
+          approve: { type: "boolean" },
+          categoryIds: { type: "array", items: { type: "string" }, maxItems: 3 },
+          summary: { type: "string" },
           reason: { type: "string" },
         },
       },

@@ -16,7 +16,9 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 
@@ -41,6 +43,8 @@ import type {
 
 @Injectable()
 export class TerritoryService {
+  private readonly logger = new Logger(TerritoryService.name);
+
   constructor(
     private readonly prisma: PrismaService,
   ) {}
@@ -225,7 +229,7 @@ export class TerritoryService {
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       include: {
         district: { select: { id: true, name: true } },
-        _count: { select: { groups: true, issues: true } },
+        _count: { select: { groups: true, issues: true, citizens: true } },
       },
     });
 
@@ -241,6 +245,8 @@ export class TerritoryService {
       isArchived: mahalla.isArchived,
       groupCount: mahalla._count.groups,
       issueCount: mahalla._count.issues,
+      citizenCount: mahalla._count.citizens,
+      _count: mahalla._count,
       /**
        * ⚠️ POLIGONNING O'ZI EMAS, BOR-YO'QLIGI: bitta MFY
        * chegarasi yuzlab koordinatadan iborat va ro'yxatda ularni
@@ -590,6 +596,51 @@ export class TerritoryService {
     });
 
     return mahalla;
+  }
+
+  async deleteMahalla(
+    id: string,
+    actor: { id: string; username: string; role: string },
+  ) {
+    if (actor.role !== "owner" && actor.role !== "admin") {
+      throw new ForbiddenException("MFY ni butunlay o'chirish faqat admin uchun");
+    }
+
+    const existing = await this.prisma.mahalla.findUnique({
+      where: { id },
+      include: {
+        district: { select: { id: true, name: true } },
+        _count: {
+          select: {
+            groups: true,
+            issues: true,
+            citizens: true,
+            broadcasts: true,
+            broadcastSchedules: true,
+          },
+        },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException("MFY topilmadi");
+    }
+
+    await this.prisma.mahalla.delete({ where: { id: existing.id } });
+
+    this.logger.log(
+      `[AUDIT] territory.mahalla.delete id=${existing.id} name=${JSON.stringify(existing.name)} district=${JSON.stringify(existing.district.name)} by=${actor.username}(${actor.id}) detached=${JSON.stringify(existing._count)}`,
+    );
+
+    return {
+      deleted: true,
+      id: existing.id,
+      name: existing.name,
+      detached: {
+        groups: existing._count.groups,
+        issues: existing._count.issues,
+        citizens: existing._count.citizens,
+      },
+    };
   }
 
   /**

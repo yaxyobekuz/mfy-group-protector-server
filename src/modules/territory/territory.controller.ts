@@ -6,7 +6,7 @@
  * Arxivlash `PATCH .../archive` orqali.
  */
 
-import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from "@nestjs/common";
 
 import {
   CurrentUser,
@@ -156,5 +156,15 @@ export class TerritoryController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.territory.archiveMahalla(id, dto.archived, toScope(user));
+  }
+
+  @Delete("mahallas/:id")
+  @RequirePermissions("territory.manage")
+  deleteMahalla(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.territory.deleteMahalla(id, {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+    });
   }
 }

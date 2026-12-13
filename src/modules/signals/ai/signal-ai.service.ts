@@ -20,29 +20,46 @@ import OpenAI from "openai";
 
 import { env } from "../../../config/env.config";
 import { stripLoneSurrogates, truncate } from "../../../common/text.util";
-import { isNoiseSignal } from "./signal-noise.filter";
+import { isNoiseSignal, splitQuotedReply } from "./signal-noise.filter";
 
 type UtilityDomain = "power" | "gas" | "water" | "waste" | "road" | "telecom";
 
-const POWER_TEXT_RE = /(?:свет|сивет|электр|трансформатор|симёғоч|симёгоч|\bток\b|\b(?:svet|sivet|sivot|svetka|tok|elektr|transformator|tp)\b)/iu;
-const METAN_ONLY_RE = /(?:метан|metan|заправка|zapravka|метанчи|очеред)/iu;
-const HOUSEHOLD_GAS_CTX_RE = /(?:дом|уй|махалла|мфй|кўча|куча|балон|баллон|хонадон|uy|mahalla|ko['\u02bb\u02bc\u2018\u2019]?cha|balon|xonadon)/iu;
-const GAS_TEXT_RE = /(?:газ\s*баллон|газ\s*балон|суюлтирилган|табиий\s*газ|(?<!метан\s)(?<!заправка\s)\bгаз\b|\bgaz\b|gaz\s*balon|suyultirilgan|tabiiy\s*gaz|газбалон|gazbalon)/iu;
-const WATER_TEXT_RE = /(?:ичимлик\s*сув|сув\s*йўқ|сув\s*йук|канализация|водопровод|ichimlik\s*suv|suv\s*yo['\u02bb\u02bc\u2018\u2019]?q|kanalizatsiya|quvur|қувур|кувур|\bсув\b|\bsuv\b|\bsuw\b)/iu;
+const GENERIC_CATEGORY_IDS = new Set([
+  "cmxgpw32z0001nqfrde9kr5ke", // Mahalla uyushmasi
+  "cmxgpw3300005nqfra2abtyec", // Xalq qabulxonasi
+]);
+
+function stripGenericCategories(ids: string[]): string[] {
+  const specialized = ids.filter((id) => !GENERIC_CATEGORY_IDS.has(id));
+  return specialized.length > 0 ? specialized : ids;
+}
+
+const POWER_TEXT_RE = /(?:свет|сивет|электр|трансформатор|симёғоч|симёгоч|(?:^|[^a-z\u0400-\u04ff])(?:ток|svet|sivet|sivot|svetka|tok|elektr|transformator|tp)(?:$|[^a-z\u0400-\u04ff]))/iu;
+const POWER_OK_RE = /(?:свет|сивет|ток|электр|svet|tok|elektr).{0,18}(?:бор-?у|бору|бор\b|ёнди|енди|келди|ишлаяпти|bor-?u|boru|yondi|keldi|ishlayapti)/iu;
+const METAN_ONLY_RE = /(?:метан|metan|заправка|zapravka|метанчи|учирит|очрид|очеред|стрелка\s*оч|газда\s*ким\s*бор)/iu;
+const HOUSEHOLD_GAS_CTX_RE = /(?:домда|уйда|хонадон|к[ўу]чада|газ\s*бал?лон|газбалон|uyimizda|domda|xonadon|ko'?chada|gaz\s*balon|gazbalon)/iu;
+const GAS_TEXT_RE = /(?:газ\s*бал?лон|суюлтирилган|табиий\s*газ|(?<!метан\s)(?<!заправка\s)(?:^|[^a-z\u0400-\u04ff])(?:газ|gaz)(?:$|[^a-z\u0400-\u04ff])|gaz\s*balon|suyultirilgan|tabiiy\s*gaz|газбалон|gazbalon)/iu;
+const GAS_OK_RE = /(?:газ|gaz).{0,18}(?:бор-?у|бору|келди|яхши|ишлаяпти|bor-?u|boru|keldi|yaxshi|ishlayapti)/iu;
+const WATER_TEXT_RE = /(?:ичимлик\s*сув|сув\s*й[ўу][қк]|канализация|водопровод|ichimlik\s*suv|suv\s*yo['\u02bb\u02bc\u2018\u2019]?q|kanalizatsiya|quvur|[қк]увур|(?:^|[^a-z\u0400-\u04ff])(?:сув|suv|suw)(?:$|[^a-z\u0400-\u04ff]))/iu;
+const WATER_OK_RE = /(?:сув|suv).{0,18}(?:бор-?у|бору|чи[қк]ди|келди|бериляпти|берилябди|яхши|bor-?u|boru|chiqdi|keldi|berilyapti|yaxshi)/iu;
 const WASTE_TEXT_RE = /(?:мусор|мусир|чиқинди|ахлат|тоза\s*ҳудуд|тоза\s*худуд|musor|musir|chiqindi|axlat|toza\s*hudud)/iu;
-const ROAD_TEXT_RE = /(?:асфальт|йўлларимиз|шағал|кўприк|asfalt|shag['\u02bb\u02bc\u2018\u2019]?al|ko['\u02bb\u02bc\u2018\u2019]?prik)/iu;
+const ROAD_TEXT_RE = /(?:асфальт|йўлларимиз|шағал|кўприк|чуқур|asfalt|shag['\u02bb\u02bc\u2018\u2019]?al|ko['\u02bb\u02bc\u2018\u2019]?prik|chuqur)/iu;
 const TELECOM_TEXT_RE = /(?:интернет|вайфай|wi-?fi|uztelecom|оптика|internet|optika)/iu;
 
-function detectUtilityDomains(text: string): UtilityDomain[] {
+function detectUtilityDomains(newBody: string): UtilityDomain[] {
   const found: UtilityDomain[] = [];
-  if (POWER_TEXT_RE.test(text)) found.push("power");
-  if (GAS_TEXT_RE.test(text) && !(METAN_ONLY_RE.test(text) && !HOUSEHOLD_GAS_CTX_RE.test(text))) {
+  if (POWER_TEXT_RE.test(newBody) && !POWER_OK_RE.test(newBody)) found.push("power");
+  if (
+    GAS_TEXT_RE.test(newBody) &&
+    !GAS_OK_RE.test(newBody) &&
+    (!METAN_ONLY_RE.test(newBody) || HOUSEHOLD_GAS_CTX_RE.test(newBody))
+  ) {
     found.push("gas");
   }
-  if (WATER_TEXT_RE.test(text)) found.push("water");
-  if (WASTE_TEXT_RE.test(text)) found.push("waste");
-  if (ROAD_TEXT_RE.test(text)) found.push("road");
-  if (TELECOM_TEXT_RE.test(text)) found.push("telecom");
+  if (WATER_TEXT_RE.test(newBody) && !WATER_OK_RE.test(newBody)) found.push("water");
+  if (WASTE_TEXT_RE.test(newBody)) found.push("waste");
+  if (ROAD_TEXT_RE.test(newBody)) found.push("road");
+  if (TELECOM_TEXT_RE.test(newBody)) found.push("telecom");
   return found;
 }
 
@@ -77,6 +94,8 @@ import {
   SIGNALS_SCHEMA,
   SUGGESTION_MIN_SEVERITY,
   SYSTEM_PROMPT,
+  VERIFIER_SCHEMA,
+  VERIFIER_SYSTEM_PROMPT,
 } from "./signal-ai.constants";
 
 /** Tahlilga beriladigan xabar (navbatdan o'qilgan qator). */
@@ -177,6 +196,22 @@ export interface AnalysisResult {
 }
 
 /** Modeldan kelgan xom yozuv. */
+export interface VerificationCandidate {
+  idx: number;
+  newBody: string;
+  quotedContext?: string | null;
+  proposedSummary: string;
+  proposedCategoryIds: string[];
+}
+
+export interface VerifiedVerdict {
+  idx: number;
+  approve: boolean;
+  categoryIds: string[];
+  summary: string;
+  reason: string;
+}
+
 interface RawSignal {
   messageId?: unknown;
   kind?: unknown;
@@ -357,7 +392,184 @@ export class SignalAiService {
       })
       .slice(0, MAX_SIGNALS);
 
-    return { signals, model: MODEL, consumed: batch };
+    if (signals.length === 0) {
+      return { signals, model: MODEL, consumed: batch };
+    }
+
+    const candidates: VerificationCandidate[] = signals.map((sig, idx) => {
+      const src = byMessageId.get(sig.messageId);
+      const split = splitQuotedReply(src?.text ?? sig.summary);
+      const quoted = src?.replyToText?.trim() || split.quotedContext || null;
+      return {
+        idx,
+        newBody: split.newBody || src?.text || sig.summary,
+        quotedContext: quoted,
+        proposedSummary: sig.summary,
+        proposedCategoryIds: sig.categoryIds,
+      };
+    });
+
+    const verdicts = await this.verifyCandidateSignals(candidates, categories);
+    if (!verdicts) {
+      return { signals, model: MODEL, consumed: batch };
+    }
+
+    const byIdx = new Map(verdicts.map((v) => [v.idx, v]));
+    const verified: AnalyzedSignal[] = [];
+    let rejectedCount = 0;
+
+    for (let i = 0; i < signals.length; i++) {
+      const sig = signals[i];
+      const v = byIdx.get(i);
+      if (!v || !v.approve) {
+        rejectedCount++;
+        continue;
+      }
+      const nextCats =
+        v.categoryIds.length > 0 ? v.categoryIds : stripGenericCategories(sig.categoryIds);
+      const finalCats = nextCats.slice(0, 3);
+      const nextSummary = v.summary
+        ? truncate(v.summary.replace(/@[a-zA-Z0-9_]+/g, "").trim(), MAX_SUMMARY)
+        : sig.summary;
+      verified.push({
+        ...sig,
+        categoryIds: finalCats,
+        categoryId: finalCats[0] ?? null,
+        summary: nextSummary || sig.summary,
+      });
+    }
+
+    if (rejectedCount > 0) {
+      this.logger.log(
+        `Stage-2 skeptic rejected ${rejectedCount}/${signals.length} candidate signal(s)`,
+      );
+    }
+
+    return { signals: verified, model: MODEL, consumed: batch };
+  }
+
+  /**
+   * 2-BOSQICH SKEPTIK HAKAM: nomzod signallarni qat'iy tekshirib,
+   * shovqin/e'lon/halusinatsiyalarni rad etadi va yo'nalishlarni aniqlashtiradi.
+   * Tarmoq nosozligida `null` qaytaradi (1-bosqichga xavfsiz qaytish).
+   */
+  async verifyCandidateSignals(
+    candidates: VerificationCandidate[],
+    categories: AnalyzableCategory[],
+  ): Promise<VerifiedVerdict[] | null> {
+    if (candidates.length === 0) return [];
+    const client = this.getClient();
+    if (!client) return null;
+
+    const validCategories = new Set(categories.map((c) => c.id));
+    const catLines = categories.map((c) =>
+      c.parentName
+        ? `- ${c.id} | ${c.parentName} / ${c.name}`
+        : `- ${c.id} | ${c.name}`,
+    );
+
+    const itemLines = candidates.map((c) => {
+      const ctxPart = c.quotedContext
+        ? `\n[ESKI JAVOB BERILGAN XABAR — FAQAT KONTEKST]: ${truncate(c.quotedContext, 180, "")}`
+        : "";
+      return [
+        `### NOMZOD idx=${c.idx}`,
+        `[YANGI XABAR]: ${truncate(c.newBody, 500, "")}${ctxPart}`,
+        `[1-BOSQICH SUMMARY]: ${c.proposedSummary}`,
+        `[1-BOSQICH CATEGORIES]: ${JSON.stringify(c.proposedCategoryIds)}`,
+      ].join("\n");
+    });
+
+    const userContent = stripLoneSurrogates(
+      [
+        "FAOL YO'NALISHLAR (ID | NOM):",
+        ...catLines,
+        "",
+        "TEKSHIRILADIGAN NOMZODLAR:",
+        ...itemLines,
+      ].join("\n"),
+    );
+
+    let completion: OpenAI.Chat.Completions.ChatCompletion;
+    try {
+      completion = await client.chat.completions.create(
+        {
+          model: MODEL,
+          temperature: 0.0,
+          messages: [
+            { role: "system", content: VERIFIER_SYSTEM_PROMPT },
+            { role: "user", content: userContent },
+          ],
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "signal_verdicts",
+              schema: VERIFIER_SCHEMA,
+            },
+          },
+          max_tokens: 2048,
+        },
+        { timeout: AI_TIMEOUT_MS, maxRetries: 1 },
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Stage-2 verifier xatosi (1-bosqichga qaytiladi): ${msg}`);
+      return null;
+    }
+
+    const content = completion.choices[0]?.message?.content;
+    if (!content) return null;
+
+    let parsed: { verdicts?: unknown };
+    try {
+      parsed = JSON.parse(content) as { verdicts?: unknown };
+    } catch {
+      this.logger.warn("Stage-2 verifier javobi JSON emas");
+      return null;
+    }
+
+    if (!Array.isArray(parsed.verdicts)) return null;
+
+    const candByIdx = new Map(candidates.map((c) => [c.idx, c]));
+    const out: VerifiedVerdict[] = [];
+
+    for (const raw of parsed.verdicts as Array<Record<string, unknown>>) {
+      if (!raw || typeof raw !== "object") continue;
+      const idx = Number(raw.idx);
+      if (!Number.isInteger(idx) || !candByIdx.has(idx)) continue;
+      const cand = candByIdx.get(idx)!;
+      const approve = raw.approve === true;
+
+      const rawCats = Array.isArray(raw.categoryIds) ? raw.categoryIds : [];
+      const cleanCats: string[] = [];
+      for (const item of rawCats) {
+        if (typeof item !== "string") continue;
+        const id = item.trim();
+        if (id && validCategories.has(id) && !cleanCats.includes(id)) {
+          cleanCats.push(id);
+        }
+      }
+      const stripped = stripGenericCategories(
+        cleanCats.length > 0 ? cleanCats : cand.proposedCategoryIds.filter((id) => validCategories.has(id)),
+      ).slice(0, 3);
+
+      const summary =
+        typeof raw.summary === "string" && raw.summary.trim()
+          ? truncate(raw.summary.replace(/@[a-zA-Z0-9_]+/g, "").trim(), MAX_SUMMARY)
+          : cand.proposedSummary;
+      const reason =
+        typeof raw.reason === "string" ? truncate(raw.reason.trim(), 200) : "";
+
+      out.push({
+        idx,
+        approve,
+        categoryIds: stripped,
+        summary,
+        reason,
+      });
+    }
+
+    return out;
   }
 
   // ───────────────────────────────────────────────────────────────
@@ -424,11 +636,13 @@ export class SignalAiService {
         // ("no low surrogate"). Bitta guruh shu sababli
         // 24-noyabrdan beri umuman tahlil qilinmagan. Batafsil:
         // `common/text.util.ts`.
-        const reply = message.replyToText
-          ? ` (↩️ Javob berilgan xabar: "${truncate(message.replyToText, 140, "")}")`
-          : "";
-
-        return `#${message.messageId} [${time}] ${who}${reply}: ${message.text}`;
+        const split = splitQuotedReply(message.text);
+        const quoted = message.replyToText?.trim() || split.quotedContext;
+        const body = split.newBody || message.text.trim();
+        if (quoted) {
+          return `#${message.messageId} [${time}] ${who}:\n[YANGI XABAR]: ${body}\n[ESKI JAVOB BERILGAN XABAR — FAQAT KONTEKST]: ${truncate(quoted, 160, "")}`;
+        }
+        return `#${message.messageId} [${time}] ${who}:\n[YANGI XABAR]: ${body}`;
       })
       .join("\n");
 
@@ -621,7 +835,11 @@ export class SignalAiService {
     let cleanSummary = truncate(rawSummary || text, MAX_SUMMARY);
     if (!cleanSummary) return null;
 
-    const sourceDomains = detectUtilityDomains(text);
+    const { newBody } = splitQuotedReply(text);
+    const bodyForCheck = newBody || text;
+    if (isNoiseSignal(bodyForCheck)) return null;
+
+    const sourceDomains = detectUtilityDomains(bodyForCheck);
     const coreUtilities = sourceDomains.filter((d) => d === "power" || d === "gas" || d === "water");
     if (coreUtilities.length === 1 && mergedCategoryIds.length === 1 && categoryMeta) {
       const srcDomain = coreUtilities[0];
@@ -634,26 +852,18 @@ export class SignalAiService {
       }
       const summaryDomains = detectUtilityDomains(cleanSummary).filter((d) => d === "power" || d === "gas" || d === "water");
       if (summaryDomains.some((d) => d !== srcDomain)) {
-        cleanSummary = truncate(text.replace(/@[a-zA-Z0-9_]+/g, "").replace(/\s+/g, " ").trim(), MAX_SUMMARY);
+        cleanSummary = truncate(bodyForCheck.replace(/@[a-zA-Z0-9_]+/g, "").replace(/\s+/g, " ").trim(), MAX_SUMMARY);
       }
     }
 
-    if (categoryMeta && sourceDomains.length > 0) {
-      if (mergedCategoryIds.length === 0) {
-        for (const dom of sourceDomains) {
-          pushCat(categoryMeta.domainToId[dom]);
-        }
-      } else if (sourceDomains.length >= 2) {
-        for (const dom of sourceDomains) {
-          const cid = categoryMeta.domainToId[dom];
-          if (cid && !mergedCategoryIds.includes(cid)) {
-            pushCat(cid);
-          }
-        }
+    // Faqat LLM categoryIds bo'sh qaytargan oxirgi holatda newBody domenlaridan foydalanamiz
+    if (categoryMeta && mergedCategoryIds.length === 0 && sourceDomains.length > 0) {
+      for (const dom of sourceDomains) {
+        pushCat(categoryMeta.domainToId[dom]);
       }
     }
 
-    const finalCategoryIds = mergedCategoryIds.slice(0, 3);
+    const finalCategoryIds = stripGenericCategories(mergedCategoryIds).slice(0, 3);
     const categoryId = finalCategoryIds[0] ?? null;
 
     return {
