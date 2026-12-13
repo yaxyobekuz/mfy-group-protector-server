@@ -210,6 +210,22 @@ export class IssuesService {
   //  O'QISH
   // ═══════════════════════════════════════════════════════════════
 
+  private deriveChannel(
+    source: IssueSource,
+    sourceMeta: unknown,
+  ): "signal" | "bot" | "mini-app" | "mobile" | "manual" {
+    if (source === IssueSource.signal) return "signal";
+    if (source === IssueSource.manual) return "manual";
+    const meta =
+      sourceMeta && typeof sourceMeta === "object" && !Array.isArray(sourceMeta)
+        ? (sourceMeta as Record<string, unknown>)
+        : null;
+    const ch = typeof meta?.channel === "string" ? meta.channel.trim().toLowerCase() : "";
+    if (ch === "bot") return "bot";
+    if (ch === "mini-app") return "mini-app";
+    return "mobile";
+  }
+
   private buildWhere(
     scope: ScopeContext,
     query: Partial<ListIssuesQuery> = {},
@@ -228,7 +244,30 @@ export class IssuesService {
       and.push({ status: query.status });
     }
     if (query.priority) and.push({ priority: query.priority });
-    if (query.source) and.push({ source: query.source });
+    const sourceOrChannel = query.channel ?? query.source;
+    if (sourceOrChannel === "bot") {
+      and.push({
+        source: IssueSource.mobile,
+        sourceMeta: { path: ["channel"], equals: "bot" },
+      });
+    } else if (sourceOrChannel === "mini-app") {
+      and.push({
+        source: IssueSource.mobile,
+        sourceMeta: { path: ["channel"], equals: "mini-app" },
+      });
+    } else if (sourceOrChannel === "mobile_app") {
+      and.push({
+        source: IssueSource.mobile,
+        NOT: {
+          OR: [
+            { sourceMeta: { path: ["channel"], equals: "bot" } },
+            { sourceMeta: { path: ["channel"], equals: "mini-app" } },
+          ],
+        },
+      });
+    } else if (sourceOrChannel) {
+      and.push({ source: sourceOrChannel as IssueSource });
+    }
     if (query.categoryId) and.push({ categoryId: query.categoryId });
 
     if (query.mahallaId) {
@@ -316,6 +355,7 @@ export class IssuesService {
       status: issue.status,
       priority: issue.priority,
       source: issue.source,
+      channel: this.deriveChannel(issue.source, issue.sourceMeta),
       category: issue.category,
       mahalla: issue.mahalla,
       assignee: issue.assignee,
@@ -468,6 +508,7 @@ export class IssuesService {
 
     return {
       ...issue,
+      channel: this.deriveChannel(issue.source, issue.sourceMeta),
       signalGroupKey: effectiveGroupKey,
       siblingIssues,
       openSiblingSignals,

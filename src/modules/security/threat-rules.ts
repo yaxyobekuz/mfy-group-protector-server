@@ -116,24 +116,30 @@ const INSTALLER_EXTENSIONS = new Set([
 const ALWAYS_ALLOWED_HOSTS: readonly string[] = [
   // Telegram — bot ishlaydigan muhitning o'zi
   "t.me", "telegram.me", "telegram.org", "telegram.dog", "telegra.ph",
-  /**
-   * ⚠️ `gov.uz` BOR, YALANG'OCH `uz` YO'Q: solishtirish SUFFIKS
-   * bo'yicha boradi (`hostMatches`), ya'ni `uz` yozilsa butun
-   * `.uz` zonasi — firibgarning yangi ochgan domeni ham —
-   * o'chirilmaydigan bo'lib qolardi.
-   */
-  "gov.uz",
-  // Ijtimoiy tarmoq va video
+  // Xarita va manzil (lokatsiya) havolalari — hech qachon o'chirilmaydi
+  "maps.app.goo.gl", "maps.google.com", "earth.google.com",
+  "yandex.ru", "yandex.uz", "yandex.com", "maps.yandex.ru", "maps.yandex.uz", "maps.yandex.com",
+  "2gis.uz", "2gis.ru", "2gis.com", "go.2gis.com",
+  "openstreetmap.org", "osm.org", "waze.com", "maps.apple.com", "here.com", "wego.here.com", "geohack.toolforge.org",
+  // Davlat va kommunal portallar (gov.uz — yalang'och uz EMAS!)
+  "gov.uz", "my.gov.uz", "lex.uz", "soliq.uz", "my3.soliq.uz",
+  "cyberhimoya.uz", "cert.uz", "iiv.uz", "mycoal.uz", "uztelecom.uz",
+  "het.uz", "hududgaz.uz", "uzsuv.uz",
+  "kun.uz", "daryo.uz", "gazeta.uz", "uzreport.news",
+  // Ijtimoiy tarmoq, video va yirik platformalar
   "youtube.com", "youtu.be", "instagram.com", "facebook.com", "fb.com",
   "tiktok.com", "vk.com", "ok.ru", "linkedin.com", "x.com", "twitter.com",
-  // Keng ishlatiladigan xizmatlar
-  "google.com", "apple.com", "microsoft.com",
+  "whatsapp.com", "wa.me", "wikipedia.org", "wikimedia.org", "github.com",
+  "google.com", "docs.google.com", "drive.google.com", "forms.gle", "sites.google.com",
+  "apple.com", "microsoft.com",
 ];
 
 const TRUSTED_OFFICIAL_DOMAINS: readonly string[] = [
   "gov.uz",
+  "my.gov.uz",
   "lex.uz",
   "soliq.uz",
+  "my3.soliq.uz",
   "president.uz",
   "advice.uz",
   "e-murojaat.org",
@@ -147,11 +153,14 @@ const TRUSTED_OFFICIAL_DOMAINS: readonly string[] = [
   "hududgaz.uz",
   "het.uz",
   "uzsuv.uz",
+  "uztelecom.uz",
+  "mycoal.uz",
   "uza.uz",
   "kun.uz",
   "daryo.uz",
   "gazeta.uz",
   "xabar.uz",
+  "uzreport.news",
   "youtube.com",
   "youtu.be",
   "cyberhimoya.uz",
@@ -161,6 +170,27 @@ const TRUSTED_OFFICIAL_DOMAINS: readonly string[] = [
   "mvd.uz",
   "uzbekistan.uz",
   "cbu.uz",
+  // Xarita va lokatsiya servislari
+  "maps.app.goo.gl",
+  "maps.google.com",
+  "earth.google.com",
+  "yandex.ru",
+  "yandex.uz",
+  "yandex.com",
+  "maps.yandex.ru",
+  "maps.yandex.uz",
+  "maps.yandex.com",
+  "2gis.uz",
+  "2gis.ru",
+  "2gis.com",
+  "go.2gis.com",
+  "openstreetmap.org",
+  "osm.org",
+  "waze.com",
+  "maps.apple.com",
+  "here.com",
+  "wego.here.com",
+  "geohack.toolforge.org",
 ];
 
 const UZBEK_DOTTED_PHONE_RE =
@@ -180,6 +210,17 @@ export const looksLikeUzbekDottedPhone = (raw: string): boolean => {
 
 const hasExplicitHttpScheme = (raw: string): boolean =>
   /^https?:\/\//i.test(raw.trim());
+
+const isGoogleMapsShortUrl = (host: string, rawUrl: string): boolean => {
+  if (host !== "goo.gl") return false;
+  const trimmed = rawUrl.trim();
+  try {
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    return new URL(normalized).pathname.toLowerCase().startsWith("/maps");
+  } catch {
+    return /^(?:https?:\/\/)?goo\.gl\/maps(?:[/?#]|$)/i.test(trimmed);
+  }
+};
 
 const URL_SHORTENERS = new Set([
   "bit.ly", "tinyurl.com", "goo.gl", "t.co", "ow.ly", "is.gd", "buff.ly",
@@ -427,7 +468,7 @@ export const inspectUrl = (
    * ikkinchisining o'rniga ishlatish qora ro'yxatni ijtimoiy
    * tarmoqlar uchun BUTUNLAY o'chirib qo'yardi.
    */
-  if (hostMatches(host, ALWAYS_ALLOWED_HOSTS)) return null;
+  if (hostMatches(host, ALWAYS_ALLOWED_HOSTS) || isGoogleMapsShortUrl(host, url)) return null;
 
   if (hostMatches(host, config.blockedHosts)) {
     return { kind: "suspicious_url", reason: "blocked_host", url, urlHost: host };

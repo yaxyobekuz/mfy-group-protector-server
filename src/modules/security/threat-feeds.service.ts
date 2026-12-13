@@ -114,6 +114,26 @@ const SKIP_HOSTS = new Set([
   "::1",
 ]);
 
+const SAFE_FEED_DOMAINS: readonly string[] = [
+  "maps.app.goo.gl", "maps.google.com", "earth.google.com",
+  "yandex.ru", "yandex.uz", "yandex.com", "maps.yandex.ru", "maps.yandex.uz", "maps.yandex.com",
+  "2gis.uz", "2gis.ru", "2gis.com", "go.2gis.com",
+  "openstreetmap.org", "osm.org", "waze.com", "maps.apple.com", "here.com", "wego.here.com", "geohack.toolforge.org",
+  "google.com", "docs.google.com", "drive.google.com", "forms.gle", "sites.google.com",
+  "t.me", "telegram.me", "telegram.org", "telegram.dog", "telegra.ph",
+  "youtube.com", "youtu.be", "instagram.com", "facebook.com", "fb.com", "tiktok.com",
+  "vk.com", "ok.ru", "linkedin.com", "x.com", "twitter.com",
+  "whatsapp.com", "wa.me", "wikipedia.org", "wikimedia.org", "github.com",
+  "apple.com", "microsoft.com",
+  "gov.uz", "my.gov.uz", "lex.uz", "soliq.uz", "my3.soliq.uz",
+  "cyberhimoya.uz", "cert.uz", "iiv.uz", "mycoal.uz", "uztelecom.uz",
+  "het.uz", "hududgaz.uz", "uzsuv.uz", "kun.uz", "daryo.uz", "gazeta.uz", "uzreport.news",
+];
+
+const isSafeOrSkippedHost = (host: string): boolean =>
+  SKIP_HOSTS.has(host) ||
+  SAFE_FEED_DOMAINS.some((d) => host === d || host.endsWith("." + d));
+
 @Injectable()
 export class ThreatFeedsService {
   private readonly logger = new Logger(ThreatFeedsService.name);
@@ -483,7 +503,7 @@ export const parseFeed = (text: string, format: ThreatFeedFormat): string[] => {
 
     const host = extractHost(line, format);
     if (!host) continue;
-    if (SKIP_HOSTS.has(host)) continue;
+    if (isSafeOrSkippedHost(host)) continue;
 
     /**
      * ⚠️ FAQAT DOMENGA O'XSHAGANI OLINADI: nuqtasiz satr ("evil")

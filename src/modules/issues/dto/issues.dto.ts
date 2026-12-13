@@ -48,7 +48,13 @@ export class CreateIssueDto {
 export class ListIssuesQuery extends PaginationQuery {
   @IsOptional() @IsIn([...Object.values(IssueStatus), "active"]) status?: IssueStatus | "active";
   @IsOptional() @IsEnum(IssuePriority) priority?: IssuePriority;
-  @IsOptional() @IsEnum(IssueSource) source?: IssueSource;
+  @IsOptional()
+  @IsIn([...Object.values(IssueSource), "bot", "mini-app", "mobile_app"])
+  source?: IssueSource | "bot" | "mini-app" | "mobile_app";
+
+  @IsOptional()
+  @IsIn(["signal", "bot", "mini-app", "mobile_app", "mobile", "manual"])
+  channel?: "signal" | "bot" | "mini-app" | "mobile_app" | "mobile" | "manual";
   @IsOptional() @IsString() categoryId?: string;
   /**
    * ⚠️ MFY EMAS, TUMAN: xaritadan "shu tumandagi murojaatlar" deb

@@ -33,6 +33,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import { Cron } from "@nestjs/schedule";
 import * as argon2 from "argon2";
 import { createHash, randomBytes } from "node:crypto";
 
@@ -346,9 +347,19 @@ export class AuthService {
       if (cached && cached.expiresAt > Date.now()) {
         return cached.tokens;
       }
+      const sameIp = Boolean(meta.ip && session.ip && meta.ip === session.ip);
+      const sameUa = Boolean(
+        meta.userAgent && session.userAgent && meta.userAgent === session.userAgent,
+      );
+      if (sameIp || sameUa) {
+        this.logger.warn(
+          `Eski refresh token qayta keldi (user=${session.userId}, sameIp=${sameIp}, sameUa=${sameUa}) — boshqa sessiyalar saqlandi`,
+        );
+        throw new UnauthorizedException("Sessiya yangilangan — qaytadan kiring");
+      }
       await this.revokeAll(session.userId);
       this.logger.warn(
-        `Refresh token qayta ishlatildi (user=${session.userId}) — barcha sessiya yopildi`,
+        `Refresh token qayta ishlatildi (user=${session.userId}, boshqa IP/UA) — barcha sessiya yopildi`,
       );
       throw new UnauthorizedException("Sessiya bekor qilingan — qaytadan kiring");
     }
@@ -382,7 +393,7 @@ export class AuthService {
       .then((tokens) => {
         this.recentlyRotated.set(tokenHash, {
           tokens,
-          expiresAt: Date.now() + 15_000,
+          expiresAt: Date.now() + 90_000,
         });
         return tokens;
       })
@@ -478,6 +489,23 @@ export class AuthService {
    * ro'yxatini to'plashga qarshi. Hash haqiqiy parametrlar bilan
    * hisoblanadi, ya'ni vaqt haqiqiy tekshiruvga TENG.
    */
+  @Cron("0 3 * * *", { timeZone: "Asia/Tashkent" })
+  async purgeExpiredSessions(): Promise<void> {
+    const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    try {
+      const { count } = await this.prisma.session.deleteMany({
+        where: {
+          OR: [{ revokedAt: { lt: cutoff } }, { expiresAt: { lt: cutoff } }],
+        },
+      });
+      if (count > 0) {
+        this.logger.log(`Eskirgan sessiyalar tozalandi: ${count} ta`);
+      }
+    } catch (error) {
+      this.logger.error(`Sessiyalarni tozalashda xato: ${(error as Error).message}`);
+    }
+  }
+
   private async wasteTime(): Promise<void> {
     await argon2
       .hash("dummy-password-for-timing-equalization", ARGON_OPTIONS)

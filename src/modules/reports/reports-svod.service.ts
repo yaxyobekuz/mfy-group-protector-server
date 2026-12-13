@@ -182,14 +182,28 @@ const extractCellRate = (val: ExcelJS.CellValue): number | null => {
   return null;
 };
 
+const unifiedOf = (b: MetricsBucket) => {
+  const activeTotal = b.issuesActive + b.signalsNew + b.signalsPending;
+  const overdueTotal = b.issuesOverdue;
+  const resolvedTotal = b.issuesResolved;
+  const rejectedTotal = b.issuesRejected + b.signalsDismissed;
+  const grandTotal = activeTotal + resolvedTotal + rejectedTotal;
+  const rate = activeTotal + resolvedTotal > 0 ? resolvedTotal / (activeTotal + resolvedTotal) : null;
+  return { activeTotal, overdueTotal, resolvedTotal, rejectedTotal, grandTotal, rate };
+};
+
 const compareHonest = (
   a: { name: string; b: MetricsBucket },
   b: { name: string; b: MetricsBucket },
 ): number => {
-  const rateDiff = overallRateOf(b.b) - overallRateOf(a.b);
+  const ua = unifiedOf(a.b);
+  const ub = unifiedOf(b.b);
+  const ra = ua.rate ?? -1;
+  const rb = ub.rate ?? -1;
+  const rateDiff = rb - ra;
   if (Math.abs(rateDiff) > 1e-9) return rateDiff;
-  if (a.b.signalsNew !== b.b.signalsNew) return a.b.signalsNew - b.b.signalsNew;
-  if (b.b.issuesResolved !== a.b.issuesResolved) return b.b.issuesResolved - a.b.issuesResolved;
+  if (ua.activeTotal !== ub.activeTotal) return ua.activeTotal - ub.activeTotal;
+  if (ub.resolvedTotal !== ua.resolvedTotal) return ub.resolvedTotal - ua.resolvedTotal;
   return a.name.localeCompare(b.name, "uz");
 };
 
@@ -751,8 +765,9 @@ export class ReportsSvodService {
     title: string,
     periodLabel: string,
     generatedAt: string,
+    freezeRow = 4,
   ): void {
-    ws.views = [{ state: "frozen", ySplit: 5 }];
+    ws.views = [{ state: "frozen", ySplit: freezeRow }];
     ws.pageSetup = {
       paperSize: 9,
       orientation: "landscape",
@@ -773,7 +788,7 @@ export class ReportsSvodService {
     const r2 = ws.getRow(2);
     r2.height = 20;
     const c2 = ws.getCell(2, 1);
-    c2.value = `Davr: ${periodLabel}   |   Shakllantirilgan: ${generatedAt}   |   Umumiy ijro % = Hal qilindi / (Aktiv + Hal qilindi + Yangi signallar + Tasdiqlashdagi signallar)`;
+    c2.value = `Davr: ${periodLabel}   |   Shakllantirilgan: ${generatedAt}   |   Signallar + Murojaatlar umumiy jamlangan (murojaatga aylangan signallar ikki marta hisoblanmaydi) · Ijro % = Hal qilindi / (Jarayonda + Hal qilindi)`;
     c2.font = { name: "Calibri", size: 9.5, italic: true, color: { argb: C_TEXT_MUTED } };
     c2.fill = { type: "pattern", pattern: "solid", fgColor: { argb: C_SUBTITLE_BG } };
     c2.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
@@ -889,100 +904,76 @@ export class ReportsSvodService {
     periodLabel: string,
     generatedAt: string,
   ): void {
-    const colCount = 16;
-    this.setupBanner(ws, colCount, title, periodLabel, generatedAt);
-    this.styleSectionBand(ws, 4, [
-      { from: 1, to: 2, label: "HUDUD" },
-      { from: 3, to: 9, label: "MUROJAATLAR" },
-      { from: 10, to: 15, label: "SIGNALLAR (ASOSIY)" },
-      { from: 16, to: 16, label: "YAKUNIY" },
-    ]);
-    this.styleHeaders(ws, 5, [
+    const colCount = 8;
+    this.setupBanner(ws, colCount, title, periodLabel, generatedAt, 4);
+    this.styleHeaders(ws, 4, [
       "№",
       entityColHeader,
-      "Jami",
-      "Aktiv",
+      "Jami (Signallar + Murojaatlar)",
+      "Jarayonda (Ochiq + Javobsiz)",
       "Muddati o'tgan",
       "Hal qilindi",
-      "Rad etildi",
-      "Tasdiqlashda",
-      "Murojaat ijro %",
-      "Jami signal",
-      "Yangi (javobsiz)",
-      "Tasdiqlashda",
-      "Murojaatga aylangan",
-      "Muammo emas",
-      "Yuqori jiddiylik",
-      "Umumiy ijro %",
+      "Rad etildi (Muammo emas)",
+      "Ijro %",
     ]);
-    const widths = [6, 28, 10, 10, 13, 12, 11, 13, 14, 12, 14, 13, 15, 13, 13, 14];
+    const widths = [6, 28, 17, 17, 14, 13, 17, 13];
     widths.forEach((w, i) => {
       ws.getColumn(i + 1).width = w;
     });
 
-    const startRow = 6;
+    const startRow = 5;
     const styleOpts = {
       centerCols: [1],
       leftCols: [2],
-      pctCols: [9, 16],
-      intCols: [3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15],
+      pctCols: [8],
+      intCols: [3, 4, 5, 6, 7],
     };
 
     rows.forEach((item, idx) => {
       const r = startRow + idx;
-      const b = item.b;
+      const u = unifiedOf(item.b);
       const row = ws.getRow(r);
       row.values = [
         idx + 1,
         item.name,
-        b.issuesTotal,
-        b.issuesActive,
-        b.issuesOverdue,
-        b.issuesResolved,
-        b.issuesRejected,
-        b.issuesRejectPending,
-        { formula: `IF((D${r}+F${r})>0,F${r}/(D${r}+F${r}),0)`, result: issueRateOf(b) },
-        b.signalsTotal,
-        b.signalsNew,
-        b.signalsPending,
-        b.signalsAttached,
-        b.signalsDismissed,
-        b.signalsHigh,
-        { formula: `IF((D${r}+F${r}+K${r}+L${r})>0,F${r}/(D${r}+F${r}+K${r}+L${r}),0)`, result: overallRateOf(b) },
+        { formula: `D${r}+F${r}+G${r}`, result: u.grandTotal },
+        u.activeTotal,
+        u.overdueTotal,
+        u.resolvedTotal,
+        u.rejectedTotal,
+        {
+          formula: `IF((D${r}+F${r})>0,F${r}/(D${r}+F${r}),0)`,
+          result: u.rate ?? 0,
+        },
       ];
       this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts, {
-        9: nullableIssueRate(b),
-        16: nullableOverallRate(b),
+        8: u.rate,
       });
     });
 
-    const totB = sumMetricBuckets(rows.map((item) => item.b));
     const endRow = startRow + rows.length - 1;
     const totRow = endRow + 1;
+    const totB = sumMetricBuckets(rows.map((x) => x.b));
+    const totU = unifiedOf(totB);
+    const sum = (col: string, result: number) =>
+      rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})`, result } : 0;
+
     const tot = ws.getRow(totRow);
-    const sum = (col: string) =>
-      rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})` } : 0;
     tot.values = [
       "",
       "JAMI",
-      sum("C"),
-      sum("D"),
-      sum("E"),
-      sum("F"),
-      sum("G"),
-      sum("H"),
-      { formula: `IF((D${totRow}+F${totRow})>0,F${totRow}/(D${totRow}+F${totRow}),0)`, result: issueRateOf(totB) },
-      sum("J"),
-      sum("K"),
-      sum("L"),
-      sum("M"),
-      sum("N"),
-      sum("O"),
-      { formula: `IF((D${totRow}+F${totRow}+K${totRow}+L${totRow})>0,F${totRow}/(D${totRow}+F${totRow}+K${totRow}+L${totRow}),0)`, result: overallRateOf(totB) },
+      sum("C", totU.grandTotal),
+      sum("D", totU.activeTotal),
+      sum("E", totU.overdueTotal),
+      sum("F", totU.resolvedTotal),
+      sum("G", totU.rejectedTotal),
+      {
+        formula: `IF((D${totRow}+F${totRow})>0,F${totRow}/(D${totRow}+F${totRow}),0)`,
+        result: totU.rate ?? 0,
+      },
     ];
     this.styleTotalRow(tot, colCount, styleOpts, {
-      9: nullableIssueRate(totB),
-      16: nullableOverallRate(totB),
+      8: totU.rate,
     });
   }
 
@@ -996,7 +987,7 @@ export class ReportsSvodService {
     this.buildEntityTable(
       ws,
       "ANDIJON VILOYATI — HUDUDLAR BO'YICHA SVOD HISOBOTI (16 TA HUDUD)",
-      "Hudud (Tuman / Shahar)",
+      "Shahar / Tuman",
       rows,
       periodLabel,
       generatedAt,
@@ -1014,7 +1005,7 @@ export class ReportsSvodService {
     this.buildEntityTable(
       ws,
       `${districtName.toUpperCase()} — MFYlar BO'YICHA SVOD HISOBOTI (${rows.length} TA MFY)`,
-      "Mahalla (MFY)",
+      "MFY",
       rows,
       periodLabel,
       generatedAt,
@@ -1027,106 +1018,82 @@ export class ReportsSvodService {
     periodLabel: string,
     generatedAt: string,
     title: string,
-    orgHeader = "Mas'ul tashkilot",
+    orgHeader = "Tashkilot / Ijrochi",
   ): void {
     const ws = wb.addWorksheet("Yo'nalishlar");
-    const colCount = 17;
-    this.setupBanner(ws, colCount, title, periodLabel, generatedAt);
-    this.styleSectionBand(ws, 4, [
-      { from: 1, to: 3, label: "YO'NALISH VA MAS'UL" },
-      { from: 4, to: 10, label: "MUROJAATLAR" },
-      { from: 11, to: 16, label: "SIGNALLAR" },
-      { from: 17, to: 17, label: "YAKUNIY" },
-    ]);
-    this.styleHeaders(ws, 5, [
+    const colCount = 9;
+    this.setupBanner(ws, colCount, title, periodLabel, generatedAt, 4);
+    this.styleHeaders(ws, 4, [
       "№",
       "Yo'nalish",
       orgHeader,
-      "Jami",
-      "Aktiv",
+      "Jami (Signallar + Murojaatlar)",
+      "Jarayonda (Ochiq + Javobsiz)",
       "Muddati o'tgan",
       "Hal qilindi",
-      "Rad etildi",
-      "Tasdiqlashda",
-      "Murojaat ijro %",
-      "Jami signal",
-      "Yangi (javobsiz)",
-      "Tasdiqlashda",
-      "Murojaatga aylangan",
-      "Muammo emas",
-      "Yuqori jiddiylik",
-      "Umumiy ijro %",
+      "Rad etildi (Muammo emas)",
+      "Ijro %",
     ]);
-    const widths = [6, 30, 32, 10, 10, 13, 12, 11, 13, 14, 12, 14, 13, 15, 13, 13, 14];
+    const widths = [6, 30, 32, 17, 17, 14, 13, 17, 13];
     widths.forEach((w, i) => {
       ws.getColumn(i + 1).width = w;
     });
 
-    const startRow = 6;
+    const startRow = 5;
     const styleOpts = {
       centerCols: [1],
       leftCols: [2, 3],
-      pctCols: [10, 17],
-      intCols: [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16],
+      pctCols: [9],
+      intCols: [4, 5, 6, 7, 8],
     };
 
     rows.forEach((item, idx) => {
       const r = startRow + idx;
-      const b = item.b;
+      const u = unifiedOf(item.b);
       const row = ws.getRow(r);
       row.values = [
         idx + 1,
         item.name,
         item.orgName,
-        b.issuesTotal,
-        b.issuesActive,
-        b.issuesOverdue,
-        b.issuesResolved,
-        b.issuesRejected,
-        b.issuesRejectPending,
-        { formula: `IF((E${r}+G${r})>0,G${r}/(E${r}+G${r}),0)`, result: issueRateOf(b) },
-        b.signalsTotal,
-        b.signalsNew,
-        b.signalsPending,
-        b.signalsAttached,
-        b.signalsDismissed,
-        b.signalsHigh,
-        { formula: `IF((E${r}+G${r}+L${r}+M${r})>0,G${r}/(E${r}+G${r}+L${r}+M${r}),0)`, result: overallRateOf(b) },
+        { formula: `E${r}+G${r}+H${r}`, result: u.grandTotal },
+        u.activeTotal,
+        u.overdueTotal,
+        u.resolvedTotal,
+        u.rejectedTotal,
+        {
+          formula: `IF((E${r}+G${r})>0,G${r}/(E${r}+G${r}),0)`,
+          result: u.rate ?? 0,
+        },
       ];
       this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts, {
-        10: nullableIssueRate(b),
-        17: nullableOverallRate(b),
+        9: u.rate,
       });
     });
 
-    const totB = sumMetricBuckets(rows.map((item) => item.b));
     const endRow = startRow + rows.length - 1;
     const totRow = endRow + 1;
+    const totB = sumMetricBuckets(rows.map((x) => x.b));
+    const totU = unifiedOf(totB);
+    const sum = (col: string, result: number) =>
+      rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})`, result } : 0;
+
     const tot = ws.getRow(totRow);
-    const sum = (col: string) =>
-      rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})` } : 0;
     tot.values = [
       "",
       "JAMI",
       "",
-      sum("D"),
-      sum("E"),
-      sum("F"),
-      sum("G"),
-      sum("H"),
-      sum("I"),
-      { formula: `IF((E${totRow}+G${totRow})>0,G${totRow}/(E${totRow}+G${totRow}),0)`, result: issueRateOf(totB) },
-      sum("K"),
-      sum("L"),
-      sum("M"),
-      sum("N"),
-      sum("O"),
-      sum("P"),
-      { formula: `IF((E${totRow}+G${totRow}+L${totRow}+M${totRow})>0,G${totRow}/(E${totRow}+G${totRow}+L${totRow}+M${totRow}),0)`, result: overallRateOf(totB) },
+      sum("D", totU.grandTotal),
+      sum("E", totU.activeTotal),
+      sum("F", totU.overdueTotal),
+      sum("G", totU.resolvedTotal),
+      sum("H", totU.rejectedTotal),
+      {
+        formula: `IF((E${totRow}+G${totRow})>0,G${totRow}/(E${totRow}+G${totRow}),0)`,
+        result: totU.rate ?? 0,
+      },
     ];
     this.styleTotalRow(tot, colCount, styleOpts, {
-      10: nullableIssueRate(totB),
-      17: nullableOverallRate(totB),
+      9: totU.rate,
     });
   }
 
@@ -1143,55 +1110,44 @@ export class ReportsSvodService {
     generatedAt: string,
   ): void {
     const ws = wb.addWorksheet("Hudud × Yo'nalish");
-    const colCount = 17;
+    const colCount = 11;
     this.setupBanner(
       ws,
       colCount,
       `HUDUD × YO'NALISH KESIMIDA BATAVSIL SVOD (${rows.length} TA JUFTLIK)`,
       periodLabel,
       generatedAt,
+      4,
     );
-    this.styleSectionBand(ws, 4, [
-      { from: 1, to: 5, label: "HUDUD, YO'NALISH VA IJROCHI" },
-      { from: 6, to: 11, label: "MUROJAATLAR" },
-      { from: 12, to: 16, label: "SIGNALLAR" },
-      { from: 17, to: 17, label: "YAKUNIY" },
-    ]);
-    this.styleHeaders(ws, 5, [
+    this.styleHeaders(ws, 4, [
       "№",
       "Hudud",
       "Yo'nalish",
       "Tashkilot",
       "Ijrochi (Kuzatuvchi)",
-      "Jami",
-      "Aktiv",
+      "Jami (Signallar + Murojaatlar)",
+      "Jarayonda (Ochiq + Javobsiz)",
       "Muddati o'tgan",
       "Hal qilindi",
-      "Rad etildi",
-      "Murojaat ijro %",
-      "Jami signal",
-      "Yangi",
-      "Tasdiqlashda",
-      "Aylangan",
-      "Muammo emas",
-      "Umumiy ijro %",
+      "Rad etildi (Muammo emas)",
+      "Ijro %",
     ]);
-    const widths = [6, 22, 26, 28, 26, 9, 9, 12, 11, 10, 13, 11, 10, 12, 11, 12, 13];
+    const widths = [6, 22, 26, 28, 26, 17, 17, 14, 13, 17, 13];
     widths.forEach((w, i) => {
       ws.getColumn(i + 1).width = w;
     });
 
-    const startRow = 6;
+    const startRow = 5;
     const styleOpts = {
       centerCols: [1],
       leftCols: [2, 3, 4, 5],
-      pctCols: [11, 17],
-      intCols: [6, 7, 8, 9, 10, 12, 13, 14, 15, 16],
+      pctCols: [11],
+      intCols: [6, 7, 8, 9, 10],
     };
 
     rows.forEach((item, idx) => {
       const r = startRow + idx;
-      const b = item.b;
+      const u = unifiedOf(item.b);
       const row = ws.getRow(r);
       row.values = [
         idx + 1,
@@ -1199,53 +1155,47 @@ export class ReportsSvodService {
         item.categoryName,
         item.orgName,
         item.assigneeName,
-        b.issuesTotal,
-        b.issuesActive,
-        b.issuesOverdue,
-        b.issuesResolved,
-        b.issuesRejected,
-        { formula: `IF((G${r}+I${r})>0,I${r}/(G${r}+I${r}),0)`, result: issueRateOf(b) },
-        b.signalsTotal,
-        b.signalsNew,
-        b.signalsPending,
-        b.signalsAttached,
-        b.signalsDismissed,
-        { formula: `IF((G${r}+I${r}+M${r}+N${r})>0,I${r}/(G${r}+I${r}+M${r}+N${r}),0)`, result: overallRateOf(b) },
+        { formula: `G${r}+I${r}+J${r}`, result: u.grandTotal },
+        u.activeTotal,
+        u.overdueTotal,
+        u.resolvedTotal,
+        u.rejectedTotal,
+        {
+          formula: `IF((G${r}+I${r})>0,I${r}/(G${r}+I${r}),0)`,
+          result: u.rate ?? 0,
+        },
       ];
       this.styleDataRow(row, colCount, idx % 2 === 1, styleOpts, {
-        11: nullableIssueRate(b),
-        17: nullableOverallRate(b),
+        11: u.rate,
       });
     });
 
-    const totB = sumMetricBuckets(rows.map((item) => item.b));
     const endRow = startRow + rows.length - 1;
     const totRow = endRow + 1;
+    const totB = sumMetricBuckets(rows.map((x) => x.b));
+    const totU = unifiedOf(totB);
+    const sum = (col: string, result: number) =>
+      rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})`, result } : 0;
+
     const tot = ws.getRow(totRow);
-    const sum = (col: string) =>
-      rows.length > 0 ? { formula: `SUM(${col}${startRow}:${col}${endRow})` } : 0;
     tot.values = [
       "",
       "JAMI",
       "",
       "",
       "",
-      sum("F"),
-      sum("G"),
-      sum("H"),
-      sum("I"),
-      sum("J"),
-      { formula: `IF((G${totRow}+I${totRow})>0,I${totRow}/(G${totRow}+I${totRow}),0)`, result: issueRateOf(totB) },
-      sum("L"),
-      sum("M"),
-      sum("N"),
-      sum("O"),
-      sum("P"),
-      { formula: `IF((G${totRow}+I${totRow}+M${totRow}+N${totRow})>0,I${totRow}/(G${totRow}+I${totRow}+M${totRow}+N${totRow}),0)`, result: overallRateOf(totB) },
+      sum("F", totU.grandTotal),
+      sum("G", totU.activeTotal),
+      sum("H", totU.overdueTotal),
+      sum("I", totU.resolvedTotal),
+      sum("J", totU.rejectedTotal),
+      {
+        formula: `IF((G${totRow}+I${totRow})>0,I${totRow}/(G${totRow}+I${totRow}),0)`,
+        result: totU.rate ?? 0,
+      },
     ];
     this.styleTotalRow(tot, colCount, styleOpts, {
-      11: nullableIssueRate(totB),
-      17: nullableOverallRate(totB),
+      11: totU.rate,
     });
   }
 
