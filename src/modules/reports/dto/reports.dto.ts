@@ -1,5 +1,6 @@
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import {
+  IsBoolean,
   IsEnum,
   IsISO8601,
   IsInt,
@@ -53,7 +54,20 @@ export class AssistantBody extends ReportQuery {
 }
 
 
+const toOptionalBool = ({ value }: { value: unknown }): boolean | undefined => {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "boolean") return value;
+  const s = String(value).trim().toLowerCase();
+  if (s === "true" || s === "1") return true;
+  if (s === "false" || s === "0") return false;
+  return value as boolean;
+};
+
 export class SvodQuery {
   @IsOptional() @IsString() @MaxLength(40) from?: string;
   @IsOptional() @IsString() @MaxLength(40) to?: string;
+  @IsOptional() @Transform(toOptionalBool) @IsBoolean() includeCoverage?: boolean;
+  @IsOptional() @Transform(toOptionalBool) @IsBoolean() weightByVolume?: boolean;
+  @IsOptional() @IsString() @MaxLength(64) categoryId?: string;
+  @IsOptional() @Transform(toOptionalBool) @IsBoolean() includeTable?: boolean;
 }
