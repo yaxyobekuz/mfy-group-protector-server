@@ -80,10 +80,10 @@ const words: Record<Domain, RegExp> = {
   waste: /\b(?:chi[qk]indi\w*|axlat\w*|ahlat\w*|mus[oi]?r\w*|toza hudud|otxod\w*)\b/,
 };
 const exclusions: Record<Domain, RegExp> = {
-  power: /hisoblagich|schyot|schetchik|shyotchik|kvitansiya|tarif|qarz|tolov|podklyuch|svetofor/,
+  power: /hisoblagich|schyot|schetchik|shyotchik|kvitansiya|tarif|qarz|tolov|podklyuch|svetofor|leva tok|noqonuniy (?:tok|ulan)|(?:grafik|jadval|cheklov vaqt)\w* .{0,25}(?:ozgartir|kochiri|almashtir)/,
   gas: /ball?on|metan|zapravka|propan|suyultirilgan|gazball?on|hisoblagich|qarz|tolov|tarif/,
   water:
-    /kanalizats|oqova|ar[iy][qk]|sugor|issiq suv|issik suv|otoplen|loyqa|iflos|zaharl|zaxarl|hisoblagich|qarz|tolov|tarif/,
+    /suv (?:mashin|moshin|yetkazib ber)|kanalizats|oqova|ar[iy][qk]|sugor|issiq suv|issik suv|otoplen|loyqa|iflos|zaharl|zaxarl|hisoblagich|qarz|tolov|tarif/,
   waste: /noqonuniy|nokonuniy|yoqish|yoqya|yoqil|sv[aо]lk|szhiga|tarif|hisob kitob|qarzdor|ortiqcha pul/,
 };
 const outage =
@@ -95,7 +95,7 @@ const confirm =
 const exclude =
   /\b(?:elon|ogohlantirish|profilaktika|reklama|sotiladi|ob[y]?avlenie|ertaga .*ochiriladi|zap[aо]s|rasmiy murojaat yuborish|e murojaat bot)\b/;
 export function hazardous(text: string) {
-  return /gaz(?:i|dan)? (?:hid|xid|siz|chiqay|chikay)|(?:is|tabiiy) gazi siz|zapax gaza|utechka|yongin|yon[gk]in|portla|pojar|avariya xavf|(?:sim|kabel|provod)\w* .{0,30}(?:uzil|tush|osil|yerda|erda|yotib)|tok ur|uchqun|iskrit|elektr toki ur|transformator\w* (?:yonay|portla|tutun)/.test(
+  return /gaz(?:i|dan)? (?:hid|xid|siz|chiqay|chikay)|(?:is|tabiiy) gazi siz|zapax gaza|utechka|yongin|yon[gk]in|portla|pojar|avariya xavf|(?:(?<!\bbo)sim|kabel|provod)\w* .{0,30}(?:uzil|tush|osil|yerda|erda|yotib)|tok ur|uchqun|iskrit|elektr toki ur|transformator\w* (?:yonay|portla|tutun)/.test(
     fold(text),
   );
 }
@@ -166,6 +166,7 @@ export function utilityMatch(
   if (!k || hazardous(text + " " + summary) || resolvedOnly(text)) return;
   const n = fold(text);
   if (exclusions[k].test(n) || exclude.test(n) || (k === "power" && lights.test(n) && !tp.test(n))) return;
+  if ((k === "power" || k === "water") && exclusions[k].test(fold(summary))) return;
   if (affected(text, quote).includes(k)) return k;
   if (words[k].test(n) && domains.some((other) => other !== k && words[other].test(n))) return;
   const desc = fold(summary);
@@ -224,7 +225,7 @@ export function reconcile(
       matches = domains.filter(
         (k) =>
           words[k].test(n) ||
-          (k === "power" && /(?:sim|kabel|provod)\w* .*(?:uzil|tush|osil|yerda|erda|yotib)/.test(n)),
+          (k === "power" && /(?:(?<!\bbo)sim|kabel|provod)\w* .*(?:uzil|tush|osil|yerda|erda|yotib)/.test(n)),
       );
     if (
       !matches.length &&

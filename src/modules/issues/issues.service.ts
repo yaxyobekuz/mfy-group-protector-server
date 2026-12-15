@@ -306,6 +306,7 @@ export class IssuesService {
         OR: [
           { title: { contains: q, mode: "insensitive" } },
           { body: { contains: q, mode: "insensitive" } },
+          { signal: { reports: { some: { text: { contains: q, mode: "insensitive" } } } } },
           { publicNo: { contains: q, mode: "insensitive" } },
         ],
       });

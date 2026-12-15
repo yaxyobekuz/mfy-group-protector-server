@@ -696,6 +696,7 @@ export class SignalsService {
         OR: [
           { summary: { contains: q, mode: "insensitive" } },
           { originalText: { contains: q, mode: "insensitive" } },
+          { reports: { some: { text: { contains: q, mode: "insensitive" } } } },
           { senderName: { contains: q, mode: "insensitive" } },
         ],
       });
