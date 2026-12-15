@@ -140,7 +140,7 @@ export class JwtAuthGuard implements CanActivate {
       const ownSession = controller === "AuthController" && /\/(change-password|logout)$/.test(route);
       if (!ownSession && request.method !== "GET") throw new ForbiddenException("Faqat ko‘rish mumkin");
       if (user.viewCategoryId) {
-        const allowed = /\/(auth\/me|auth\/change-password|auth\/logout|issues(?:\/(?:stats|:id))?|signals(?:\/(?:stats|counts|status))?|settings|issue-categories|territory\/(?:districts|mahallas|boundaries)|reports\/(?:ratings|direction-breakdown|categories|mobile|mahalla-map|map|district-map|daily|export\/:kind))$/.test(route);
+        const allowed = /\/(auth\/me|auth\/change-password|auth\/logout|issues(?:\/(?:stats|:id))?|signals(?:\/(?:stats|counts|status|:id\/reports))?|settings|issue-categories|territory\/(?:districts|mahallas|boundaries)|reports\/(?:ratings|direction-breakdown|categories|mobile|mahalla-map|map|district-map|daily|export\/:kind))$/.test(route);
         if (!allowed || (request.params.kind && !["issues","categories"].includes(String(request.params.kind)))) {
           throw new ForbiddenException("Faqat o‘z yo‘nalishingizni ko‘rishingiz mumkin");
         }

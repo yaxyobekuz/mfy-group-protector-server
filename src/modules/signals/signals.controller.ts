@@ -31,6 +31,12 @@ export class SignalsController {
     return this.signals.list(toScope(user), query);
   }
 
+  @Get(":id/reports")
+  @RequirePermissions("signals.view")
+  reports(@Param("id") id:string,@CurrentUser() user:RequestUser) {
+    return this.signals.reports(id,toScope(user));
+  }
+
   @Get("stats")
   @RequirePermissions("signals.view")
   stats(@CurrentUser() user: RequestUser, @Query() query: ListSignalsQuery) {

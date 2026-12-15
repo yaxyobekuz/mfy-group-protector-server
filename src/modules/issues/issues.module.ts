@@ -1,3 +1,4 @@
+import { IssueReviewsController } from "./issue-reviews.controller";
 import { Module } from "@nestjs/common";
 
 import { CategoriesController, IssuesController } from "./issues.controller";
@@ -17,7 +18,7 @@ import { IssuesService } from "./issues.service";
   // ⚠️ `IssuesService.createFromBot` QOLDIRILDI: `IssueSource.bot`
   // bilan yozilgan ESKI murojaatlar bazada turibdi va hisobotda
   // o'z yo'lini saqlashi kerak (`source` — muhrlangan qiymat).
-  controllers: [IssuesController, CategoriesController],
+  controllers: [IssuesController, CategoriesController, IssueReviewsController],
   providers: [
     IssuesService,
     CategoriesService,

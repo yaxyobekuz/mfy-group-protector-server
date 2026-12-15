@@ -577,6 +577,9 @@ enum SignalStatus {
 /// odamning o'z gapini uzoqlashtiradi. Odam shikoyatni o'z so'zi bilan
 /// o'qiganda tezroq tushunadi.
 model GroupSignal {
+  utilityKind String? @map("utility_kind")
+  reports UtilityReport[]
+  @@index([chatId, utilityKind, sentAt])
   id String @id @default(cuid())
 
   chatId    String  @map("chat_id")
@@ -805,6 +808,13 @@ model IssueCategory {
 
 /// RASMIY MUROJAAT — ma'muriyat ishlaydigan navbat.
 model Issue {
+  operatorTask String? @map("operator_task")
+  operatorToken String? @map("operator_token")
+  operatorReason String? @map("operator_reason")
+  operatorRequester String? @map("operator_requester")
+  operatorTargetId String? @map("operator_target_id")
+  operatorRequestedAt DateTime? @map("operator_requested_at")
+  @@index([operatorTask, operatorRequestedAt])
   replyDraft String? @map("reply_draft")
   replyReviewReason String? @map("reply_review_reason")
   replyRequester String? @map("reply_requester")
@@ -2277,4 +2287,19 @@ model CommentPost {
   @@id([chatId,messageId])
   @@index([commentId])
   @@map("comment_posts")
+}
+
+model UtilityReport {
+  id String @id @default(cuid())
+  signalId String @map("signal_id")
+  chatId String @map("chat_id")
+  messageId String @map("message_id")
+  domain String
+  senderTgId String? @map("sender_tg_id")
+  text String
+  sentAt DateTime @map("sent_at")
+  signal GroupSignal @relation(fields:[signalId], references:[id], onDelete:Cascade)
+  @@unique([chatId,messageId,domain])
+  @@index([signalId,sentAt])
+  @@map("utility_reports")
 }

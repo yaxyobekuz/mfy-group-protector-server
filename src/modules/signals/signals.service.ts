@@ -40,6 +40,8 @@ import { IssuesService } from "../issues/issues.service";
 import { env } from "../../config/env.config";
 import { SettingsService } from "../settings/settings.service";
 import { extractUzbekPhone, formatTashkentTime } from "./signal-enrichment.util";
+import {affected,domainOf,fold,hazardous,powerContext,reconcile,utilityMatch} from "./ai/andijon";
+import {recordUtility,reportSelect,tally} from "./incident";
 import { SignalAiService } from "./ai/signal-ai.service";
 import {
   DUPLICATE_WINDOW_HOURS,
@@ -315,7 +317,9 @@ export class SignalsService {
       const preFilteredNoiseIds: string[] = [];
       for (const message of messages) {
         if (
-          isNoiseSignal(message.text) &&
+          isNoiseSignal(message.text) && !affected(message.text,message.replyToText).length &&
+          !/^(bizda|bizlarda|menda) (ham|xam|yam)$/.test(fold(message.text)) &&
+          !hazardous(message.text) &&
           (!message.replyToText || detectNoise(message.text) !== "aniq-narsa-yo'q")
         ) {
           preFilteredNoiseIds.push(message.id);
@@ -372,7 +376,15 @@ export class SignalsService {
 
         const unsaved = new Set<string>();
         const sourceByMsgId = new Map(candidateMessages.map((m) => [m.messageId, m]));
-        for (const signal of result.signals) {
+        const categoryName=(id:string|null)=>categories.find(c=>c.id===id)?.name??"";
+        // Adjacent messages may straddle two analysis batches.
+        const powerMessages=result.consumed.filter(m=>m.senderTgId&&powerContext(m.text));
+        const context=powerMessages.length?await this.prisma.groupMessage.findMany({
+          where:{chatId,OR:powerMessages.map(m=>({senderTgId:m.senderTgId,
+            sentAt:{gte:new Date(+m.sentAt-180000),lte:new Date(+m.sentAt+180000)}}))},
+          select:{senderTgId:true,sentAt:true,text:true,chatId:true}
+        }):result.consumed;
+        for (const signal of reconcile(result.consumed,result.signals,analyzableCategories,context)) {
           /**
            * ── 1. SHOVQIN FILTRI ────────────────────────────────────
            *
@@ -409,7 +421,10 @@ export class SignalsService {
            * tasalli bo'lardi.
            */
           const noise = detectNoise(signal.summary);
-          if (noise && !serviceFailure(sourceByMsgId.get(signal.messageId)?.text ?? "")) {
+          const source=sourceByMsgId.get(signal.messageId);
+          const raw=source?.text??signal.summary;
+          const domainFor=(cat:string|null)=>utilityMatch(categoryName(cat),raw,signal.summary,source?.replyToText);
+          if (noise && !domainFor(signal.categoryId) && !hazardous(raw) && !serviceFailure(raw)) {
             filtered += 1;
             continue;
           }
@@ -434,7 +449,8 @@ export class SignalsService {
             signal.severity === SignalSeverity.high || !topic ? undefined : guard.topics.get(topic);
 
           // A topic alone cannot identify two independent complaints in the same group.
-          const owner = signal.categoryIds.length > 1 || unsaved.size > 0 ? undefined : printOwner;
+          const owner = signal.categoryIds.length > 1 || unsaved.size > 0 || domainFor(signal.categoryId) ||
+            hazardous(raw) || domainOf(categoryName(signal.categoryId)) && signal.severity==="high" ? undefined : printOwner;
 
           if (owner) {
             /**
@@ -486,12 +502,11 @@ export class SignalsService {
               const catId = targetCategoryIds[catIdx];
               const catKey = catId ?? "__null__";
               if (existingCatSet.has(catKey)) continue;
-              const createdRow = await this.prisma.groupSignal.create({
-                data: {
+              const data: Prisma.GroupSignalUncheckedCreateInput = {
                   chatId: signal.chatId,
                   messageId: signal.messageId,
                   groupKey,
-                  isDuplicate: existingRows.length > 0 || catIdx > 0,
+                  isDuplicate: existingRows.length > 0 || !!primaryRow,
                   kind: signal.kind,
                   severity: signal.severity,
                   summary: signal.summary,
@@ -502,11 +517,21 @@ export class SignalsService {
                   senderPhone: enriched.senderPhone,
                   originalText: enriched.originalText,
                   sentAt: signal.sentAt,
-                  messageCount: result.consumed.length,
+                  messageCount: 1,
                   model: result.model,
-                },
-                select: { id: true },
-              });
+              };
+              const domain=domainFor(catId);
+              const createdRow=domain?await recordUtility(this.prisma,domain,categoryName(catId),data,raw):
+                {...await this.prisma.groupSignal.create({data,select:{id:true}}),created:true,alert:null};
+              if(!createdRow.created){
+                merged++;
+                if(createdRow.alert){
+                  const item=createdRow.alert;
+                  void this.notify.notifyDistrictOperatorsApproval({kind:"recheck",districtId:item.mahalla?.districtId,
+                    requesterUserId:"",directionName:categoryName(catId),itemLabel:item.publicNo,reason:raw}).catch(()=>undefined);
+                }
+                continue;
+              }
               existingCatSet.add(catKey);
               if (!primaryRow) primaryRow = createdRow;
               created += 1;
@@ -687,6 +712,13 @@ export class SignalsService {
     return new Set(rules.map((r) => r.categoryId));
   }
 
+  async reports(id:string,scope:ScopeContext) {
+    const signal=await this.prisma.groupSignal.findFirst({where:{id,...this.buildFilterWhere(scope,{}, {includeStatus:false})},
+      select:{reports:{select:{id:true,sentAt:true,text:true},orderBy:{sentAt:"asc"}}}});
+    if(!signal)throw new NotFoundException("Signal topilmadi");
+    return signal.reports;
+  }
+
   async list(scope: ScopeContext, query: ListSignalsQuery): Promise<Paginated<unknown>> {
     const where = this.buildFilterWhere(scope, query, { includeStatus: true });
 
@@ -710,6 +742,7 @@ export class SignalsService {
           category: {
             select: { id: true, name: true, color: true, parent: { select: { name: true } } },
           },
+          reports:{select:reportSelect,orderBy:{sentAt:"asc"}},
           suggestedCategory: {
             select: { id: true, name: true, color: true, icon: true },
           },
@@ -792,6 +825,7 @@ export class SignalsService {
       originalText: signal.originalText,
       sentAt: signal.sentAt,
       messageCount: signal.messageCount,
+      mass:tally(signal.reports),
       model: signal.model,
       createdAt: signal.createdAt,
       group: {
@@ -1056,6 +1090,7 @@ export class SignalsService {
           where: { id: targetId, status: SignalStatus.new, issueId: null },
           data: {
             status: SignalStatus.attached,
+            ...(targetId===signal.id && categoryId!==signal.categoryId ? {utilityKind:null}:{}),
             categoryId,
             groupKey: groupKey,
             issueId: created.id,
@@ -1126,6 +1161,7 @@ export class SignalsService {
       );
     }
 
+    if(signal.status!==SignalStatus.new)throw new ConflictException("Signal bo‘yicha qaror kutilmoqda yoki u yopilgan");
     let validSuggestedCategoryId: string | null = null;
     if (rawSuggestedId) {
       if (rawSuggestedId === signal.categoryId) {
@@ -1150,7 +1186,7 @@ export class SignalsService {
       }
 
       await this.prisma.groupSignal.update({
-        where: { id },
+        where: { id,status:signal.status,categoryId:signal.categoryId,dismissRequestedAt:signal.dismissRequestedAt },
         data: {
           status: SignalStatus.dismiss_pending,
           dismissReason: reason,
@@ -1184,7 +1220,7 @@ export class SignalsService {
 
     const now = new Date();
     await this.prisma.groupSignal.update({
-      where: { id },
+      where: { id,status:signal.status,categoryId:signal.categoryId,dismissRequestedAt:signal.dismissRequestedAt },
       data: {
         status: SignalStatus.dismissed,
         dismissedBy: scope.userId,
@@ -1323,6 +1359,8 @@ export class SignalsService {
       );
     }
 
+    if(signal.suggestedCategoryId && (scope.role!=="operator" || scope.scopeKind!=="district" ||
+      scope.districtId!==signal.group.mahalla?.districtId)) throw new ForbiddenException("Tegishli hudud operatori tasdiqlashi kerak");
     const targetCategoryId = dto.categoryId?.trim() || signal.suggestedCategoryId || "";
     if (!targetCategoryId) {
       throw new BadRequestException("Yangi yo'nalish tanlanishi shart");
@@ -1337,10 +1375,11 @@ export class SignalsService {
     }
 
     await this.prisma.groupSignal.update({
-      where: { id },
+      where: { id,status:signal.status,categoryId:signal.categoryId,dismissRequestedAt:signal.dismissRequestedAt },
       data: {
         status: SignalStatus.new,
         categoryId: targetCategory.id,
+        utilityKind:null,
         suggestedCategoryId: null,
         dismissReason: null,
         dismissedReason: null,
@@ -1379,6 +1418,8 @@ export class SignalsService {
       throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
     }
 
+    if(signal.suggestedCategoryId && (scope.role!=="operator" || scope.scopeKind!=="district" ||
+      scope.districtId!==signal.group.mahalla?.districtId)) throw new ForbiddenException("Tegishli hudud operatori tasdiqlashi kerak");
     if (signal.status !== SignalStatus.dismiss_pending) {
       throw new BadRequestException("Bu signal tasdiqlash kutilayotgan holatda emas");
     }
@@ -1386,7 +1427,7 @@ export class SignalsService {
     const now = new Date();
     const reason = signal.dismissReason ?? signal.dismissedReason ?? null;
     await this.prisma.groupSignal.update({
-      where: { id },
+      where: { id,status:signal.status,categoryId:signal.categoryId,dismissRequestedAt:signal.dismissRequestedAt },
       data: {
         status: SignalStatus.dismissed,
         dismissedBy: scope.userId,
@@ -1428,12 +1469,14 @@ export class SignalsService {
       throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
     }
 
+    if(signal.suggestedCategoryId && (scope.role!=="operator" || scope.scopeKind!=="district" ||
+      scope.districtId!==signal.group.mahalla?.districtId)) throw new ForbiddenException("Tegishli hudud operatori tasdiqlashi kerak");
     if (signal.status !== SignalStatus.dismiss_pending) {
       throw new BadRequestException("Bu signal tasdiqlash kutilayotgan holatda emas");
     }
 
     await this.prisma.groupSignal.update({
-      where: { id },
+      where: { id,status:signal.status,categoryId:signal.categoryId,dismissRequestedAt:signal.dismissRequestedAt },
       data: {
         status: SignalStatus.new,
         dismissReviewedBy: scope.userId,
@@ -1754,6 +1797,7 @@ export class SignalsService {
       where: {
         status: SignalStatus.new,
         issueId: null,
+        utilityKind:null,
         categoryId: { in: catIds },
         OR: [{ sentAt: { lt: cutoff } }, { sentAt: null, createdAt: { lt: cutoff } }],
       },

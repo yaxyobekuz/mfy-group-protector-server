@@ -1,4 +1,5 @@
 import { reviewReply as reviewPrivateReply } from "./review";
+import { reportSelect, tally } from "../signals/incident";
 import { reviewGroupReply } from "./group-reply";
 /**
  * MUAMMOLAR — RASMIY MUROJAAT NAVBATI.
@@ -492,7 +493,8 @@ export class IssuesService {
           orderBy: { createdAt: "asc" },
         },
         signal: {
-          select: { id: true, kind: true, severity: true, senderName: true, sentAt: true, groupKey: true },
+          select: { id: true, kind: true, severity: true, senderName: true, sentAt: true, groupKey: true,
+            reports:{select:reportSelect,orderBy:{sentAt:"asc"}} },
         },
         comments: {
           orderBy: { createdAt: "asc" },
@@ -570,6 +572,9 @@ export class IssuesService {
 
     return {
       ...issue,
+      signal:issue.signal ? {...issue.signal,reports:undefined}:null,
+      mass:issue.signal?tally(issue.signal.reports):null,
+      operatorToken:undefined,
       comments: issue.comments
         .filter(
           (c) =>
@@ -688,7 +693,7 @@ export class IssuesService {
     }
 
     const updated = await this.prisma.issue.update({
-      where: { id },
+      where: { id,operatorTask:null },
       data: {
         assigneeId: dto.assigneeId ?? null,
         dueAt: dto.dueAt !== undefined ? (dto.dueAt ? new Date(dto.dueAt) : null) : undefined,
@@ -733,7 +738,7 @@ export class IssuesService {
         (scope.role === "operator" && scope.districtId !== districtId)
       )
         throw new ForbiddenException();
-      if (CLOSED_STATUSES.includes(source.status) || source.rejectPending || source.replyDraft)
+      if (CLOSED_STATUSES.includes(source.status) || source.rejectPending || source.replyDraft || source.operatorTask)
         throw new ConflictException("Faqat faol murojaatni yuborish mumkin");
       const key = source.signalGroupKey ?? source.signal?.groupKey ?? "issue:" + source.id;
       await tx.$queryRaw`SELECT id FROM issues WHERE id=${id} OR signal_group_key=${key} ORDER BY id FOR UPDATE`;
@@ -862,7 +867,7 @@ export class IssuesService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.issue.update({
-        where: { id },
+        where: { id,operatorTask:null },
         data: {
           categoryId: nextCategory.id,
           ...(auto
@@ -874,7 +879,7 @@ export class IssuesService {
         },
       });
 
-      await tx.groupSignal.updateMany({ where: { issueId: id }, data: { categoryId: nextCategory.id } });
+      await tx.groupSignal.updateMany({ where: { issueId: id }, data: { categoryId: nextCategory.id,utilityKind:null } });
       await tx.issueComment.create({
         data: {
           issueId: id,
@@ -1033,7 +1038,7 @@ export class IssuesService {
       if (scope.role === "viewer") {
         const now = new Date();
         await this.prisma.issue.update({
-          where: { id },
+          where: { id,operatorTask:null },
           data: {
             rejectPending: true,
             rejectRequestReason: resolutionText,
@@ -1616,7 +1621,7 @@ export class IssuesService {
    * Xato yozilsa — yangi izoh qo'shiladi.
    */
   async addComment(id: string, dto: AddCommentDto, scope: ScopeContext) {
-    const issue = await this.loadForWrite(id, scope);
+    const issue = await this.loadForWrite(id, scope, !dto.isPublic);
 
     if (dto.isPublic && issue.source === IssueSource.signal && (issue.replyDraft || issue.rejectPending))
       throw new ConflictException("Avval operator qarorini kuting");
@@ -1741,7 +1746,7 @@ export class IssuesService {
     return { matched: true };
   }
 
-  private async loadForWrite(id: string, scope: ScopeContext) {
+  private async loadForWrite(id: string, scope: ScopeContext, allowPending=false) {
     const issue = await this.prisma.issue.findUnique({
       where: { id },
       select: {
@@ -1750,6 +1755,7 @@ export class IssuesService {
         title: true,
         status: true,
         rejectPending: true,
+        operatorTask: true,
         replyDraft: true,
         replyRequester: true,
         body: true,
@@ -1779,6 +1785,7 @@ export class IssuesService {
     if (!issue) throw new NotFoundException("Muammo topilmadi");
 
     this.assertScope(scope, issue.mahalla?.districtId ?? null, issue.mahallaId);
+    if(issue.operatorTask && !allowPending) throw new ConflictException("Avval hudud operatori qarorini kuting");
     if (
       scope.role === "viewer" &&
       issue.assigneeId !== scope.userId &&

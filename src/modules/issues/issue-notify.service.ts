@@ -347,7 +347,7 @@ export class IssueNotifyService {
 
   async notifyStaffReturned(input: {
     requesterUserId: string | null | undefined;
-    kind: "signal" | "issue" | "reply" | "reminder";
+    kind: "signal" | "issue" | "reply" | "reminder" | "transfer";
     label: string;
     note: string;
     linkPath: string;
@@ -364,7 +364,7 @@ export class IssueNotifyService {
         return;
       }
 
-      const typeLabel =
+      const typeLabel = input.kind==="transfer"?"Yo‘nalishni o‘zgartirish":
         input.kind === "reminder"
           ? "Guruhga eslatma"
           : input.kind === "reply"
@@ -391,7 +391,7 @@ export class IssueNotifyService {
 
   async notifyDistrictOperatorsApproval(input: {
     districtId: string | null | undefined;
-    kind: "signal" | "issue" | "reply" | "reminder";
+    kind: "signal" | "issue" | "reply" | "reminder" | "transfer" | "recheck";
     issueId?: string;
     requesterUserId: string;
     directionName: string | null;
@@ -422,6 +422,8 @@ export class IssueNotifyService {
       if (operators.length === 0) return;
 
       const kindLabel =
+        input.kind==="transfer"?"Murojaatni boshqa yo‘nalishga o‘tkazish":
+        input.kind==="recheck"?"Fuqaro muammo davom etayotganini bildirdi":
         input.kind === "reminder"
           ? "Guruhga eslatma"
           : input.kind === "reply"
@@ -429,11 +431,12 @@ export class IssueNotifyService {
             : input.kind === "signal"
               ? "Signal — Muammo emas"
               : "Murojaat — Rad etish";
-      const requesterName =
+      const requesterName = input.kind==="recheck"?"Fuqaro":
         [requester?.firstName, requester?.lastName].filter(Boolean).join(" ") ||
         requester?.username ||
         "Xodim";
       const link =
+        input.kind==="transfer"||input.kind==="recheck"?ADMIN_URL+"/approvals?tab=reviews":
         input.kind === "reminder"
           ? ADMIN_URL + "/approvals?tab=reminders"
           : input.kind === "reply"

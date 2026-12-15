@@ -20,6 +20,7 @@ import OpenAI from "openai";
 
 import { env } from "../../../config/env.config";
 import { stripLoneSurrogates, truncate } from "../../../common/text.util";
+import {LOCAL_GUIDE} from "./andijon";
 import { isNoiseSignal, splitQuotedReply, serviceFailure } from "./signal-noise.filter";
 
 type UtilityDomain = "power" | "gas" | "water" | "waste" | "road" | "telecom";
@@ -295,7 +296,7 @@ export class SignalAiService {
           model: MODEL,
           temperature: AI_TEMPERATURE,
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
+            { role: "system", content: SYSTEM_PROMPT + "\n" + LOCAL_GUIDE },
             {
               role: "user",
               /**
@@ -531,7 +532,7 @@ export class SignalAiService {
           model: MODEL,
           temperature: 0.0,
           messages: [
-            { role: "system", content: VERIFIER_SYSTEM_PROMPT },
+            { role: "system", content: VERIFIER_SYSTEM_PROMPT + "\n" + LOCAL_GUIDE },
             { role: "user", content: userContent },
           ],
           response_format: {
@@ -704,7 +705,7 @@ export class SignalAiService {
       recentSummaries.length > 0
         ? [
             "",
-            "ALLAQACHON QAYD ETILGAN (bu masalalarni QAYTA signal qilma):",
+            "AVVALGI MASALALAR (boshqa mavzuni takrorlama, lekin elektr, gaz, suv va chiqindi takrorlarini alohida qaytar):",
             ...recentSummaries.map((summary) => `- ${summary}`),
           ]
         : [];
