@@ -1034,6 +1034,12 @@ enum IssueAttachmentKind {
 /// muammo bo'yicha qaror tarixi va uni qayta yozish mumkin emas. Xato
 /// yozilsa — yangi izoh qo'shiladi.
 model IssueComment {
+  delivery String?
+  readBy String[] @default([]) @map("read_by")
+  @@index([replyToId,createdAt])
+  replyToId String? @map("reply_to_id")
+  incomingKey String? @unique @map("incoming_key")
+  telegramPosts CommentPost[]
   id String @id @default(cuid())
 
   issueId String @map("issue_id")
@@ -1863,6 +1869,11 @@ enum BroadcastStatus {
 /// ⚠️ APPEND-ONLY: tahrirlanmaydi. Yuborilgan xabar matnini keyin
 /// o'zgartirish dalilni soxtalashtirardi.
 model Broadcast {
+  reviewState String? @map("review_state")
+  reviewedBy String? @map("reviewed_by")
+  reviewedAt DateTime? @map("reviewed_at")
+  reviewNote String? @map("review_note")
+  @@index([districtId,reviewState])
   id String @id @default(cuid())
 
   audience BroadcastAudience
@@ -2255,4 +2266,15 @@ model Promo {
   /// butun jadvalni skanerlab o'tardi.
   @@index([isActive, sortOrder])
   @@map("promos")
+}
+
+model CommentPost {
+  chatId String @map("chat_id")
+  messageId String @map("message_id")
+  senderId String @map("sender_id")
+  commentId String @map("comment_id")
+  comment IssueComment @relation(fields:[commentId], references:[id], onDelete:Cascade)
+  @@id([chatId,messageId])
+  @@index([commentId])
+  @@map("comment_posts")
 }

@@ -298,6 +298,7 @@ export class BroadcastsService implements OnModuleInit {
     },
     scope: ScopeContext,
   ) {
+    if (scope.role==="viewer") throw new ForbiddenException("Eslatmani operator tasdiqlashi kerak");
     const isFull = hasFullBroadcastPerm(scope);
     let effectiveAudience = dto.audience;
     let effectiveDistrictId = dto.districtId;
@@ -353,6 +354,7 @@ export class BroadcastsService implements OnModuleInit {
   // ═══════════════════════════════════════════════════════════════
 
   async create(dto: CreateBroadcastDto, scope: ScopeContext, via: "panel" | "bot") {
+    if (scope.role==="viewer") throw new ForbiddenException("Eslatmani operator tasdiqlashi kerak");
     const isFull = hasFullBroadcastPerm(scope);
     let effectiveAudience = dto.audience;
     let effectiveDistrictId = dto.districtId;
@@ -483,7 +485,7 @@ export class BroadcastsService implements OnModuleInit {
    */
   async run(id: string): Promise<void> {
     const broadcast = await this.prisma.broadcast.findUnique({ where: { id } });
-    if (!broadcast) return;
+    if (!broadcast || broadcast.status==="draft" || (broadcast.reviewState && broadcast.reviewState!=="approved")) return;
 
     // ⚠️ IKKI MARTA ISHGA TUSHMAYDI: job va qo'lda yuborish
     // ustma-ust tushsa, xabar HAMMAGA IKKI MARTA ketardi.
@@ -503,8 +505,33 @@ export class BroadcastsService implements OnModuleInit {
       chatIds: broadcast.chatIds,
     });
 
-    await this.prisma.broadcast.update({
-      where: { id },
+    if (broadcast.reviewState === "approved") {
+      const valid =
+        broadcast.districtId &&
+        (await this.prisma.telegramGroup.count({
+          where: {
+            chatId: { in: broadcast.chatIds },
+            type: { in: ["group", "supergroup"] },
+            isOfficial: true,
+            leftAt: null,
+            mahalla: { districtId: broadcast.districtId },
+            status: { in: ["member", "administrator"] },
+          },
+        }));
+      if (valid !== broadcast.chatIds.length || targets.length !== valid) {
+        await this.prisma.broadcast.updateMany({
+          where: { id, status: broadcast.status },
+          data: {
+            status: "failed",
+            error: "Guruh yoki hudud o‘zgargan",
+            finishedAt: new Date(),
+          },
+        });
+        return;
+      }
+    }
+    const claim = await this.prisma.broadcast.updateMany({
+      where: { id, status: broadcast.status, cancelledAt: null },
       data: {
         status: BroadcastStatus.sending,
         startedAt: new Date(),
@@ -512,6 +539,7 @@ export class BroadcastsService implements OnModuleInit {
       },
     });
 
+    if (!claim.count) return;
     const options: SendOptions = {
       disablePreview: broadcast.disablePreview,
       silent: broadcast.silent,

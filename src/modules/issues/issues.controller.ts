@@ -20,16 +20,17 @@ import {
 } from "@nestjs/common";
 
 import {
-  CurrentUser,
+  CurrentUser, BotOnly,
   RequirePermissions,
   type RequestUser,
 } from "../../common/decorators";
+import { PaginationQuery } from "../../common/dto/pagination.dto";
 import { toScope } from "../../common/scope.util";
 import { AssignmentRulesService } from "./assignment-rules.service";
 import { CategoriesService } from "./categories.service";
 import { IssuesService } from "./issues.service";
 import {
-  AddCommentDto,
+  AddCommentDto, CitizenReplyDto, OpenThreadDto,
   AssignIssueDto,
   CreateCategoryDto,
   CreateIssueDto, DistributeIssueDto,
@@ -47,10 +48,30 @@ export class IssuesController {
     private readonly rules: AssignmentRulesService,
   ) {}
 
+  @BotOnly()
+  @Post("comments/open-thread")
+  openThread(@Body() dto:OpenThreadDto){return this.issues.openThread(dto);}
+
+  @BotOnly()
+  @Post("comments/receive")
+  receive(@Body() dto:CitizenReplyDto){return this.issues.receiveReply(dto);}
+
   @Get()
   @RequirePermissions("issues.view")
   list(@CurrentUser() user: RequestUser, @Query() query: ListIssuesQuery) {
     return this.issues.list(toScope(user), query);
+  }
+
+  @Get("citizen-replies")
+  @RequirePermissions("issues.view")
+  replies(@CurrentUser() user:RequestUser,@Query() query:PaginationQuery) {
+    return this.issues.inbox(toScope(user),query);
+  }
+
+  @Patch("citizen-replies/:id/read")
+  @RequirePermissions("issues.view")
+  readReply(@CurrentUser() user:RequestUser,@Param("id") id:string) {
+    return this.issues.readReply(toScope(user),id);
   }
 
   @Get("stats")

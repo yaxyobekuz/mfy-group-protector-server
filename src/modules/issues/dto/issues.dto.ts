@@ -6,7 +6,7 @@ import {
   IsISO8601,
   IsInt,
   IsOptional,
-  IsString,
+  IsString, Matches,
   Length,
   Max,
   MaxLength,
@@ -224,4 +224,16 @@ export class DistributeIssueDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(18) @ArrayUnique()
   @IsString({ each: true }) @Length(1,64,{each:true})
   categoryIds!: string[];
+}
+
+export class OpenThreadDto {
+  @Matches(/^[1-9][0-9]{0,19}$/) senderId!:string;
+  @Matches(/^[a-zA-Z0-9_-]{1,56}$/) commentId!:string;
+}
+export class CitizenReplyDto {
+  @Matches(/^[1-9][0-9]{0,19}$/) senderId!:string;
+  @Matches(/^-?[1-9][0-9]{0,19}$/) chatId!:string;
+  @Matches(/^[1-9][0-9]{0,19}$/) messageId!:string;
+  @Matches(/^[1-9][0-9]{0,19}$/) replyTo!:string;
+  @IsString() @Length(1,4096) text!:string;
 }

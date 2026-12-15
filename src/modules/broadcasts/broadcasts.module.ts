@@ -1,3 +1,5 @@
+import { IssuesModule } from "../issues/issues.module";
+import { ReminderController } from "./reminders.controller";
 import { Module } from "@nestjs/common";
 
 import { BotAdminService } from "./bot-admin.service";
@@ -19,7 +21,8 @@ import { SchedulesService } from "./schedules.service";
  * ishi bo'lmay qoldi.
  */
 @Module({
-  controllers: [BroadcastsController, BotAdminController],
+  imports:[IssuesModule],
+  controllers: [ReminderController, BroadcastsController, BotAdminController],
   providers: [
     BroadcastsService,
     BotAdminService,

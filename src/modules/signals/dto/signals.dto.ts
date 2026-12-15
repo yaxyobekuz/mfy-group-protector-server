@@ -1,6 +1,6 @@
 import { Transform } from "class-transformer";
 import {
-  IsEnum,
+  IsEnum, IsArray, ArrayUnique, ArrayMinSize, ArrayMaxSize,
   IsIn,
   IsOptional,
   IsString,
@@ -32,6 +32,8 @@ export class ListSignalsQuery extends PaginationQuery {
 }
 
 export class AttachSignalDto {
+  @IsOptional() @IsArray() @ArrayUnique() @ArrayMinSize(1) @ArrayMaxSize(64)
+  @IsString({each:true}) @Length(1,80,{each:true}) categoryIds?: string[];
   @IsOptional() @IsString() categoryId?: string;
   @IsOptional() @IsString() @Length(3, 200) title?: string;
   @IsOptional() @IsEnum(IssuePriority) priority?: IssuePriority;

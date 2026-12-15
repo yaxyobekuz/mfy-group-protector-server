@@ -314,7 +314,10 @@ export class SignalsService {
       const candidateMessages = [];
       const preFilteredNoiseIds: string[] = [];
       for (const message of messages) {
-        if (isNoiseSignal(message.text) && (!message.replyToText || detectNoise(message.text) !== "aniq-narsa-yo'q")) {
+        if (
+          isNoiseSignal(message.text) &&
+          (!message.replyToText || detectNoise(message.text) !== "aniq-narsa-yo'q")
+        ) {
           preFilteredNoiseIds.push(message.id);
         } else {
           candidateMessages.push(message);
@@ -369,7 +372,7 @@ export class SignalsService {
 
         const unsaved = new Set<string>();
         const sourceByMsgId = new Map(candidateMessages.map((m) => [m.messageId, m]));
-      for (const signal of result.signals) {
+        for (const signal of result.signals) {
           /**
            * ── 1. SHOVQIN FILTRI ────────────────────────────────────
            *
@@ -428,9 +431,7 @@ export class SignalsService {
            */
           const topic = topicKey(signal.summary);
           const topicOwner =
-            signal.severity === SignalSeverity.high || !topic
-              ? undefined
-              : guard.topics.get(topic);
+            signal.severity === SignalSeverity.high || !topic ? undefined : guard.topics.get(topic);
 
           // A topic alone cannot identify two independent complaints in the same group.
           const owner = signal.categoryIds.length > 1 || unsaved.size > 0 ? undefined : printOwner;
@@ -460,16 +461,16 @@ export class SignalsService {
 
           try {
             const sourceMsg = sourceByMsgId.get(signal.messageId);
-          const enriched = await this.buildAuthorThreadAndProfile({
-            chatId: signal.chatId,
-            messageId: signal.messageId,
-            senderTgId: sourceMsg?.senderTgId ?? signal.senderTgId,
-            senderName: sourceMsg?.senderName ?? signal.senderName,
-            senderUsername: sourceMsg?.senderUsername ?? null,
-            text: sourceMsg?.text ?? signal.summary,
-            replyToText: sourceMsg?.replyToText ?? null,
-            sentAt: sourceMsg?.sentAt ?? signal.sentAt,
-          });
+            const enriched = await this.buildAuthorThreadAndProfile({
+              chatId: signal.chatId,
+              messageId: signal.messageId,
+              senderTgId: sourceMsg?.senderTgId ?? signal.senderTgId,
+              senderName: sourceMsg?.senderName ?? signal.senderName,
+              senderUsername: sourceMsg?.senderUsername ?? null,
+              text: sourceMsg?.text ?? signal.summary,
+              replyToText: sourceMsg?.replyToText ?? null,
+              sentAt: sourceMsg?.sentAt ?? signal.sentAt,
+            });
             const groupKey = signal.chatId + ":" + signal.messageId;
             const targetCategoryIds: Array<string | null> =
               signal.categoryIds && signal.categoryIds.length > 0
@@ -557,7 +558,13 @@ export class SignalsService {
          * `signal-ai.service.ts#AnalysisResult.consumed` da).
          */
         await this.prisma.groupMessage.updateMany({
-          where: { id: { in: result.consumed.filter(message => !unsaved.has(message.messageId)).map((message) => message.id) } },
+          where: {
+            id: {
+              in: result.consumed
+                .filter((message) => !unsaved.has(message.messageId))
+                .map((message) => message.id),
+            },
+          },
           data: { analyzedAt: new Date() },
         });
       }
@@ -651,9 +658,7 @@ export class SignalsService {
       }
     }
     if (query.to) {
-      const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(query.to)
-        ? `${query.to}T23:59:59.999Z`
-        : query.to;
+      const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(query.to) ? `${query.to}T23:59:59.999Z` : query.to;
       const toDate = new Date(rawTo);
       if (!Number.isNaN(toDate.getTime())) {
         and.push({ createdAt: { lte: toDate } });
@@ -721,14 +726,17 @@ export class SignalsService {
     const groupKeys = Array.from(
       new Set(signals.map((s) => s.groupKey).filter((k): k is string => Boolean(k))),
     );
-    const siblingsByKey = new Map<string, Array<{
-      id: string;
-      status: SignalStatus;
-      isDuplicate: boolean;
-      categoryId: string | null;
-      categoryName: string | null;
-      issue: { id: string; publicNo: string; status: string; groupReplySentAt: Date | null } | null;
-    }>>();
+    const siblingsByKey = new Map<
+      string,
+      Array<{
+        id: string;
+        status: SignalStatus;
+        isDuplicate: boolean;
+        categoryId: string | null;
+        categoryName: string | null;
+        issue: { id: string; publicNo: string; status: string; groupReplySentAt: Date | null } | null;
+      }>
+    >();
     if (!scope.viewCategoryId && groupKeys.length > 0) {
       const sibRows = await this.prisma.groupSignal.findMany({
         where: { groupKey: { in: groupKeys } },
@@ -832,10 +840,7 @@ export class SignalsService {
       }),
       this.prisma.groupSignal.count({
         where: {
-          AND: [
-            baseWhere,
-            { status: SignalStatus.new, severity: SignalSeverity.high },
-          ],
+          AND: [baseWhere, { status: SignalStatus.new, severity: SignalSeverity.high }],
         },
       }),
     ]);
@@ -885,7 +890,12 @@ export class SignalsService {
       throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
     }
 
-    let effectiveCategoryId: string | null = dto.categoryId ?? signal.categoryId;
+    const requested = dto.categoryIds ?? [dto.categoryId ?? signal.categoryId];
+    let effectiveCategoryId = requested[0];
+    if (dto.categoryIds && dto.categoryId) throw new BadRequestException("Faqat bitta ro‘yxat yuboring");
+    if (requested.length > 1 && !["operator", "admin", "owner"].includes(scope.role)) {
+      throw new ForbiddenException("Bir nechta yo‘nalishni faqat operator tanlaydi");
+    }
     if (scope.role === "viewer") {
       const allowed = await this.getViewerAssignedCategoryIds(scope.userId);
       if (!signal.categoryId || !allowed.has(signal.categoryId)) {
@@ -893,10 +903,8 @@ export class SignalsService {
           "Siz faqat o'z yo'nalishingizdagi signallarni murojaatga aylantira olasiz",
         );
       }
-      if (dto.categoryId && dto.categoryId !== signal.categoryId) {
-        throw new ForbiddenException(
-          "Yo'nalishni faqat tuman operatori o'zgartira oladi",
-        );
+      if (effectiveCategoryId !== signal.categoryId) {
+        throw new ForbiddenException("Yo'nalishni faqat tuman operatori o'zgartira oladi");
       }
       effectiveCategoryId = signal.categoryId;
     }
@@ -910,10 +918,7 @@ export class SignalsService {
     }
 
     if (signal.messageId) {
-      const existence = await probeTelegramMessageExists(
-        signal.chatId,
-        signal.messageId,
-      );
+      const existence = await probeTelegramMessageExists(signal.chatId, signal.messageId);
       if (existence.status === "deleted") {
         await Promise.all([
           this.prisma.groupSignal.deleteMany({
@@ -943,11 +948,81 @@ export class SignalsService {
       matchedCitizenId = citizen?.id ?? null;
     }
 
-    const categoryId = effectiveCategoryId;
-    const issue = await this.prisma.$transaction(async (tx) => {
-      const created = await this.issues.createFromSignal(
-        tx,
-        {
+    const ids = requested as string[];
+    const groupKey = signal.groupKey || signal.chatId + ":" + (signal.messageId ?? signal.id);
+    const issues = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM group_signals WHERE group_key = ${groupKey} OR id = ${signal.id} ORDER BY id FOR UPDATE`;
+      const related = await tx.groupSignal.findMany({
+        where: { OR: [{ groupKey }, { id }] },
+        select: { id: true, categoryId: true, status: true, issueId: true, chatId: true },
+      });
+      const source = related.find((r) => r.id === id);
+      if (!source || source.status !== "new" || source.categoryId !== signal.categoryId || source.issueId) {
+        throw new ConflictException("Signal o‘zgargan. Sahifani yangilang");
+      }
+      const others = related.filter((r) => r.id !== id);
+      const primary =
+        signal.categoryId && ids.includes(signal.categoryId)
+          ? signal.categoryId
+          : ids.find((c) => !others.some((r) => r.categoryId === c));
+      if (!primary)
+        throw new ConflictException("Bu yo‘nalishlar uchun alohida signal bor. O‘sha signalni oching");
+      const districtId = signal.group.mahalla?.districtId;
+      const rules =
+        ids.length > 1 && districtId
+          ? await tx.districtAssignee.findMany({
+              where: {
+                districtId,
+                categoryId: { in: ids },
+                isActive: true,
+                user: { districtId, isActive: true, isArchived: false, scopeKind: "district" },
+              },
+              select: { categoryId: true, userId: true },
+            })
+          : [];
+      if (ids.length > 1 && ids.some((c) => !rules.some((r) => r.categoryId === c))) {
+        throw new BadRequestException("Tanlangan yo‘nalishlardan birida ushbu hudud uchun faol mas’ul yo‘q");
+      }
+      const result = [];
+      for (const categoryId of [primary, ...ids.filter((c) => c !== primary)]) {
+        const sibling = others.find((r) => r.categoryId === categoryId);
+        if (
+          sibling &&
+          (sibling.status !== "new" ||
+            sibling.issueId ||
+            sibling.chatId !== signal.chatId ||
+            categoryId === primary)
+        ) {
+          throw new ConflictException("Yo‘nalish allaqachon ko‘rib chiqilgan. Ro‘yxatni yangilang");
+        }
+        let targetId = id;
+        if (sibling) targetId = sibling.id;
+        else if (categoryId !== primary) {
+          const copy = await tx.groupSignal.create({
+            data: {
+              chatId: signal.chatId,
+              messageId: signal.messageId,
+              groupKey,
+              isDuplicate: true,
+              kind: signal.kind,
+              severity: signal.severity,
+              summary: signal.summary,
+              originalText: signal.originalText,
+              categoryId,
+              status: SignalStatus.new,
+              senderTgId: signal.senderTgId,
+              senderName: signal.senderName,
+              senderUsername: signal.senderUsername,
+              senderPhone: signal.senderPhone,
+              sentAt: signal.sentAt,
+              messageCount: signal.messageCount,
+              model: signal.model,
+            },
+            select: { id: true, status: true, groupKey: true, categoryId: true },
+          });
+          targetId = copy.id;
+        }
+        const created = await this.issues.createFromSignal(tx, {
           categoryId,
           mahallaId: signal.group.mahallaId,
           citizenId: matchedCitizenId,
@@ -956,9 +1031,9 @@ export class SignalsService {
           priority: dto.priority,
           authorId: scope.userId,
           occurredAt: signal.sentAt ?? signal.createdAt,
-          signalGroupKey: signal.groupKey || (signal.chatId + ":" + signal.messageId),
+          signalGroupKey: groupKey,
           sourceMeta: {
-            signalId: signal.id,
+            signalId: targetId,
             kind: signal.kind,
             severity: signal.severity,
             groupTitle: signal.group.title,
@@ -975,43 +1050,53 @@ export class SignalsService {
             messageLink: link,
             model: signal.model,
           },
-        },
-      );
+        });
 
-      const { count } = await tx.groupSignal.updateMany({
-        where: { id, status: { not: SignalStatus.attached } },
-        data: {
-          status: SignalStatus.attached,
-          categoryId,
-          groupKey: signal.groupKey || (signal.chatId + ":" + signal.messageId),
-          issueId: created.id,
-          attachedBy: scope.userId,
-          attachedAt: new Date(),
-          dismissedBy: null,
-          dismissedAt: null,
-          dismissedReason: null,
-          dismissReason: null,
-          dismissRequestedBy: null,
-          dismissRequestedAt: null,
-        },
-      });
+        const { count } = await tx.groupSignal.updateMany({
+          where: { id: targetId, status: SignalStatus.new, issueId: null },
+          data: {
+            status: SignalStatus.attached,
+            categoryId,
+            groupKey: groupKey,
+            issueId: created.id,
+            attachedBy: scope.userId,
+            attachedAt: new Date(),
+            dismissedBy: null,
+            dismissedAt: null,
+            dismissedReason: null,
+            dismissReason: null,
+            dismissRequestedBy: null,
+            dismissRequestedAt: null,
+          },
+        });
 
-      if (count !== 1) {
-        throw new ConflictException("Bu signal allaqachon muammoga biriktirilgan");
+        if (count !== 1) {
+          throw new ConflictException("Bu signal allaqachon muammoga biriktirilgan");
+        }
+
+        if (
+          ids.length > 1 &&
+          !rules.some((r) => r.categoryId === categoryId && r.userId === created.assigneeId)
+        )
+          throw new BadRequestException("Ijrochi hududga mos kelmadi");
+        result.push({ ...created, signalId: targetId });
       }
-
-      return created;
+      return result;
     });
-
-    this.logger.log(
-      `[AUDIT] signal.attached signalId=${id} issueId=${issue.id} actor=${scope.userId} role=${scope.role}`,
-    );
-
-    if (issue.assigneeId && issue.assigneeId !== scope.userId) {
-      void this.notify.notifyStaffAssigned(issue.id, scope.userId).catch(() => undefined);
+    for (const issue of issues) {
+      this.logger.log(
+        "[AUDIT] signal.attached " + issue.signalId + " issue=" + issue.id + " actor=" + scope.userId,
+      );
+      if (issue.assigneeId && issue.assigneeId !== scope.userId) {
+        void this.notify.notifyStaffAssigned(issue.id, scope.userId).catch(() => undefined);
+      }
     }
-
-    return { signalId: id, issueId: issue.id, publicNo: issue.publicNo };
+    return {
+      signalId: id,
+      issueId: issues[0].id,
+      publicNo: issues[0].publicNo,
+      issues: issues.map(({ id, publicNo }) => ({ issueId: id, publicNo })),
+    };
   }
 
   async dismiss(id: string, dto: DismissSignalDto, scope: ScopeContext) {
@@ -1019,9 +1104,7 @@ export class SignalsService {
     const rawSuggestedId = dto.suggestedCategoryId?.trim() || null;
     const minReasonLen = rawSuggestedId ? 10 : 15;
     if (reason.length < minReasonLen) {
-      throw new BadRequestException(
-        `Sabab kamida ${minReasonLen} ta belgidan iborat bo'lishi kerak`,
-      );
+      throw new BadRequestException(`Sabab kamida ${minReasonLen} ta belgidan iborat bo'lishi kerak`);
     }
 
     const signal = await this.prisma.groupSignal.findUnique({
@@ -1046,9 +1129,7 @@ export class SignalsService {
     let validSuggestedCategoryId: string | null = null;
     if (rawSuggestedId) {
       if (rawSuggestedId === signal.categoryId) {
-        throw new BadRequestException(
-          "Tavsiya etilgan yo'nalish joriy yo'nalishdan farq qilishi kerak",
-        );
+        throw new BadRequestException("Tavsiya etilgan yo'nalish joriy yo'nalishdan farq qilishi kerak");
       }
       const suggestedCat = await this.prisma.issueCategory.findUnique({
         where: { id: rawSuggestedId },
@@ -1117,10 +1198,8 @@ export class SignalsService {
       },
     });
 
-    this.logger.log(
-      `[AUDIT] signal.dismissed signalId=${id} actor=${scope.userId} role=${scope.role}`,
-    );
-    const gKey = signal.groupKey || (signal.chatId + ":" + signal.messageId);
+    this.logger.log(`[AUDIT] signal.dismissed signalId=${id} actor=${scope.userId} role=${scope.role}`);
+    const gKey = signal.groupKey || signal.chatId + ":" + signal.messageId;
     void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
     return { id, status: SignalStatus.dismissed };
   }
@@ -1140,8 +1219,11 @@ export class SignalsService {
       throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
     }
     const districtId = source.group.mahalla?.districtId;
-    if (!districtId || source.status === SignalStatus.dismissed ||
-        (scope.role === "operator" && districtId !== scope.districtId)) {
+    if (
+      !districtId ||
+      source.status === SignalStatus.dismissed ||
+      (scope.role === "operator" && districtId !== scope.districtId)
+    ) {
       throw new ForbiddenException("Faqat o‘z tumani yoki shahridagi faol signalni yuborish mumkin");
     }
     const category = await this.prisma.issueCategory.findUnique({
@@ -1151,7 +1233,7 @@ export class SignalsService {
     if (!category) throw new NotFoundException("Yo'nalish topilmadi");
     if (!category.isActive) throw new BadRequestException("Yo'nalish faol emas");
 
-    const groupKey = source.groupKey || (source.chatId + ":" + (source.messageId ?? source.id));
+    const groupKey = source.groupKey || source.chatId + ":" + (source.messageId ?? source.id);
     if (source.categoryId === category.id) {
       throw new ConflictException("Signal allaqachon shu yo'nalishga tegishli");
     }
@@ -1165,11 +1247,20 @@ export class SignalsService {
 
     const created = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM group_signals WHERE group_key = ${groupKey} OR id = ${source.id} ORDER BY id FOR UPDATE`;
-      if (!await tx.districtAssignee.findFirst({ where: { districtId, categoryId:category.id, isActive:true,
-          user:{districtId,isActive:true,isArchived:false,scopeKind:"district"} },select:{id:true} })) {
+      if (
+        !(await tx.districtAssignee.findFirst({
+          where: {
+            districtId,
+            categoryId: category.id,
+            isActive: true,
+            user: { districtId, isActive: true, isArchived: false, scopeKind: "district" },
+          },
+          select: { id: true },
+        }))
+      ) {
         throw new BadRequestException("Bu yo‘nalishga tumanda faol mas’ul biriktirilmagan");
       }
-      if (await tx.groupSignal.findFirst({where:{groupKey,categoryId:category.id}})) {
+      if (await tx.groupSignal.findFirst({ where: { groupKey, categoryId: category.id } })) {
         throw new ConflictException("Bu yo‘nalishga avval yuborilgan");
       }
       if (!source.groupKey) {
@@ -1312,7 +1403,7 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.dismiss_approved signalId=${id} actor=${scope.userId} requestedBy=${signal.dismissRequestedBy ?? "none"}`,
     );
-    const gKey = signal.groupKey || (signal.chatId + ":" + signal.messageId);
+    const gKey = signal.groupKey || signal.chatId + ":" + signal.messageId;
     void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
     return { id, status: SignalStatus.dismissed };
   }
@@ -1447,15 +1538,11 @@ export class SignalsService {
 
     const body =
       threadRows.length > 1
-        ? threadRows
-            .map((m) => `[${formatTashkentTime(m.sentAt)}] ${m.text.trim()}`)
-            .join("\n")
+        ? threadRows.map((m) => `[${formatTashkentTime(m.sentAt)}] ${m.text.trim()}`).join("\n")
         : source.text.trim();
 
     const replyTrim = source.replyToText?.trim();
-    const replyAlreadyInThread =
-      Boolean(replyTrim) &&
-      threadRows.some((m) => m.text.trim() === replyTrim);
+    const replyAlreadyInThread = Boolean(replyTrim) && threadRows.some((m) => m.text.trim() === replyTrim);
 
     const originalText =
       replyTrim && !replyAlreadyInThread
@@ -1463,9 +1550,7 @@ export class SignalsService {
         : body;
 
     let senderUsername =
-      source.senderUsername ??
-      threadRows.find((m) => m.senderUsername)?.senderUsername ??
-      null;
+      source.senderUsername ?? threadRows.find((m) => m.senderUsername)?.senderUsername ?? null;
 
     let senderPhone = extractUzbekPhone(originalText);
 
@@ -1526,8 +1611,7 @@ export class SignalsService {
     markedAttached: number;
     rateLimited: boolean;
   }> {
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
     const openSignals = await this.prisma.groupSignal.findMany({
       where: {
@@ -1655,11 +1739,7 @@ export class SignalsService {
         OR: [
           {
             id: {
-              in: [
-                "cmwdi6xln0009nqofidckpiuy",
-                "cmwdi6xlp000bnqofqw4ysp7l",
-                "cmwdi6xlq000dnqof3ggmccpg",
-              ],
+              in: ["cmwdi6xln0009nqofidckpiuy", "cmwdi6xlp000bnqofqw4ysp7l", "cmwdi6xlq000dnqof3ggmccpg"],
             },
           },
           { icon: { in: ["power", "gas", "water"] } },
@@ -1675,10 +1755,7 @@ export class SignalsService {
         status: SignalStatus.new,
         issueId: null,
         categoryId: { in: catIds },
-        OR: [
-          { sentAt: { lt: cutoff } },
-          { sentAt: null, createdAt: { lt: cutoff } },
-        ],
+        OR: [{ sentAt: { lt: cutoff } }, { sentAt: null, createdAt: { lt: cutoff } }],
       },
     });
     if (deleted.count > 0) {

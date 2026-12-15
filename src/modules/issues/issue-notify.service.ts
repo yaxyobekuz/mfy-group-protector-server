@@ -153,23 +153,78 @@ export class IssueNotifyService {
     );
   }
 
-  async sendComment(input: {
+  async postComment(input: {
     chatId: string;
     publicNo: string;
     body: string;
-  }): Promise<void> {
-    const text = [
-      `💬 <b>${this.escapeHtml(input.publicNo)}</b> bo'yicha yangi xabar:`,
+    title: string;
+    commentId: string;
+    replyTo?: number;
+    privatePrompt?: boolean;
+    canReply: boolean;
+  }) {
+    const lines = [
+      "💬 <b>" + this.escapeHtml(input.title) + "</b> · " + this.escapeHtml(input.publicNo),
       "",
       this.escapeHtml(input.body),
-    ].join("\n");
+    ];
+    if (input.canReply) lines.push("", "Javob berish uchun shu xabarga «Reply» orqali yozing.");
+    let messageId: string | null = null;
+    await this.sendPayload(
+      {
+        chat_id: input.chatId,
+        text: lines.join("\n"),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        ...(input.replyTo
+          ? { reply_parameters: { message_id: input.replyTo, allow_sending_without_reply: true } }
+          : {}),
+        ...(input.privatePrompt
+          ? { reply_markup: { force_reply: true, selective: true } }
+          : input.chatId.startsWith("-") && input.canReply
+            ? {
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      {
+                        text: "Bot orqali shaxsiy javob",
+                        url: "https://t.me/e_murojaat_bot?start=reply_" + input.commentId,
+                      },
+                    ],
+                  ],
+                },
+              }
+            : {}),
+      },
+      "Izoh yetkazilmadi",
+      (id) => {
+        messageId = id;
+      },
+    );
+    return messageId as string | null;
+  }
 
-    await this.send(input.chatId, text);
+  async alertCitizenReply(issueId: string, publicNo: string, userId: string) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, isActive: true, isArchived: false },
+      select: { telegramId: true },
+    });
+    if (user?.telegramId)
+      await this.send(
+        user.telegramId,
+        '💬 Fuqaro javob berdi · <a href="' +
+          ADMIN_URL +
+          "/issues/" +
+          encodeURIComponent(issueId) +
+          '">' +
+          this.escapeHtml(publicNo) +
+          "</a>",
+      );
   }
 
   async sendSignalAlert(input: {
     chatIds: string[];
-    organizationName?:string|null;
+    organizationName?: string | null;
     groupTitle: string;
     mahallaName: string | null;
     summary: string;
@@ -183,7 +238,7 @@ export class IssueNotifyService {
       `<b>Guruh:</b> ${this.escapeHtml(input.groupTitle)}`,
     ];
 
-    if (input.organizationName) lines.push("<b>Tashkilot:</b> "+this.escapeHtml(input.organizationName));
+    if (input.organizationName) lines.push("<b>Tashkilot:</b> " + this.escapeHtml(input.organizationName));
     if (input.mahallaName) {
       lines.push(`<b>MFY:</b> ${this.escapeHtml(input.mahallaName)}`);
     }
@@ -203,10 +258,7 @@ export class IssueNotifyService {
     }
   }
 
-  async notifyStaffAssigned(
-    issueId: string,
-    actorUserId?: string | null,
-  ): Promise<void> {
+  async notifyStaffAssigned(issueId: string, actorUserId?: string | null): Promise<void> {
     try {
       const issue = await this.prisma.issue.findUnique({
         where: { id: issueId },
@@ -251,21 +303,15 @@ export class IssueNotifyService {
       }
 
       const hudud =
-        [issue.mahalla?.district?.name, issue.mahalla?.name]
-          .filter(Boolean)
-          .join(" · ") || "Belgilanmagan";
+        [issue.mahalla?.district?.name, issue.mahalla?.name].filter(Boolean).join(" · ") || "Belgilanmagan";
       const yonalish = issue.category?.orgName || issue.category?.name || "Noma'lum";
 
       const meta =
-        issue.sourceMeta &&
-        typeof issue.sourceMeta === "object" &&
-        !Array.isArray(issue.sourceMeta)
+        issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
           ? (issue.sourceMeta as Record<string, unknown>)
           : null;
       const metaPhone =
-        typeof meta?.senderPhone === "string" && meta.senderPhone.trim()
-          ? meta.senderPhone.trim()
-          : null;
+        typeof meta?.senderPhone === "string" && meta.senderPhone.trim() ? meta.senderPhone.trim() : null;
       const phone = issue.citizen?.phone?.trim() || metaPhone;
 
       const lines = [
@@ -295,15 +341,13 @@ export class IssueNotifyService {
 
       await this.send(issue.assignee.telegramId, lines.join("\n"));
     } catch (error) {
-      this.logger.warn(
-        `notifyStaffAssigned xatosi (issueId=${issueId}): ${(error as Error).message}`,
-      );
+      this.logger.warn(`notifyStaffAssigned xatosi (issueId=${issueId}): ${(error as Error).message}`);
     }
   }
 
   async notifyStaffReturned(input: {
     requesterUserId: string | null | undefined;
-    kind: "signal" | "issue" | "reply";
+    kind: "signal" | "issue" | "reply" | "reminder";
     label: string;
     note: string;
     linkPath: string;
@@ -320,10 +364,14 @@ export class IssueNotifyService {
         return;
       }
 
-      const typeLabel = input.kind === "reply" ? "Guruhga javob" :
-        input.kind === "signal"
-          ? "Signal (Muammo emas)"
-          : "Murojaat (Rad etish)";
+      const typeLabel =
+        input.kind === "reminder"
+          ? "Guruhga eslatma"
+          : input.kind === "reply"
+            ? "Guruhga javob"
+            : input.kind === "signal"
+              ? "Signal (Muammo emas)"
+              : "Murojaat (Rad etish)";
 
       const lines = [
         "↩️ <b>So'rovingiz qaytarildi</b>",
@@ -337,15 +385,13 @@ export class IssueNotifyService {
 
       await this.send(user.telegramId, lines.join("\n"));
     } catch (error) {
-      this.logger.warn(
-        `notifyStaffReturned xatosi: ${(error as Error).message}`,
-      );
+      this.logger.warn(`notifyStaffReturned xatosi: ${(error as Error).message}`);
     }
   }
 
   async notifyDistrictOperatorsApproval(input: {
     districtId: string | null | undefined;
-    kind: "signal" | "issue" | "reply";
+    kind: "signal" | "issue" | "reply" | "reminder";
     issueId?: string;
     requesterUserId: string;
     directionName: string | null;
@@ -375,18 +421,26 @@ export class IssueNotifyService {
 
       if (operators.length === 0) return;
 
-      const kindLabel = input.kind === "reply" ? "Guruhga javob" :
-        input.kind === "signal"
-          ? "Signal — Muammo emas"
-          : "Murojaat — Rad etish";
+      const kindLabel =
+        input.kind === "reminder"
+          ? "Guruhga eslatma"
+          : input.kind === "reply"
+            ? "Guruhga javob"
+            : input.kind === "signal"
+              ? "Signal — Muammo emas"
+              : "Murojaat — Rad etish";
       const requesterName =
         [requester?.firstName, requester?.lastName].filter(Boolean).join(" ") ||
         requester?.username ||
         "Xodim";
-      const link = input.kind === "reply" ? ADMIN_URL+"/issues/"+input.issueId :
-        input.kind === "issue"
-          ? `${ADMIN_URL}/approvals?tab=issues`
-          : `${ADMIN_URL}/approvals`;
+      const link =
+        input.kind === "reminder"
+          ? ADMIN_URL + "/approvals?tab=reminders"
+          : input.kind === "reply"
+            ? ADMIN_URL + "/issues/" + input.issueId
+            : input.kind === "issue"
+              ? `${ADMIN_URL}/approvals?tab=issues`
+              : `${ADMIN_URL}/approvals`;
 
       const lines = [
         "⏳ <b>Tasdiqlash kutilmoqda</b>",
@@ -412,9 +466,7 @@ export class IssueNotifyService {
         await this.send(op.telegramId, text);
       }
     } catch (error) {
-      this.logger.warn(
-        `notifyDistrictOperatorsApproval xatosi: ${(error as Error).message}`,
-      );
+      this.logger.warn(`notifyDistrictOperatorsApproval xatosi: ${(error as Error).message}`);
     }
   }
 
@@ -433,6 +485,7 @@ export class IssueNotifyService {
   private async sendPayload(
     payload: Record<string, unknown>,
     errorLabel: string,
+    posted?: (messageId: string) => void,
   ): Promise<boolean> {
     if (!env.botToken) return false;
 
@@ -446,7 +499,15 @@ export class IssueNotifyService {
           signal: AbortSignal.timeout(10_000),
         });
 
-        if (response.ok) return true;
+        if (response.ok) {
+          if (posted) {
+            const result = (await response.json().catch(() => null)) as {
+              result?: { message_id?: number };
+            } | null;
+            if (result?.result?.message_id) posted(String(result.result.message_id));
+          }
+          return true;
+        }
 
         const body = await response.text().catch(() => "");
         if (response.status >= 500 && attempt < RETRY_DELAYS_MS.length) {
@@ -475,9 +536,6 @@ export class IssueNotifyService {
   }
 
   private escapeHtml(value: string): string {
-    return value
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 }

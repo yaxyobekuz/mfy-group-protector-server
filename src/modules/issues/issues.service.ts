@@ -116,11 +116,7 @@ export class IssuesService {
      * izohi: biriktirish avtomatik bo'lgani ish boshlanganini
      * bildirmaydi.
      */
-    const auto = await this.rules.fieldsFor(
-      input.mahallaId,
-      input.categoryId,
-      category.slaHours,
-    );
+    const auto = await this.rules.fieldsFor(input.mahallaId, input.categoryId, category.slaHours);
 
     return tx.issue.create({
       data: {
@@ -136,9 +132,7 @@ export class IssuesService {
         ...(input.occurredAt ? { occurredAt: input.occurredAt } : {}),
         ...(input.signalGroupKey ? { signalGroupKey: input.signalGroupKey } : {}),
         sourceMeta: input.sourceMeta,
-        ...(auto
-          ? { assigneeId: auto.assigneeId, dueAt: auto.dueAt, dueSource: "rule" }
-          : {}),
+        ...(auto ? { assigneeId: auto.assigneeId, dueAt: auto.dueAt, dueSource: "rule" } : {}),
       },
       select: { id: true, publicNo: true, assigneeId: true },
     });
@@ -227,10 +221,7 @@ export class IssuesService {
     return "mobile";
   }
 
-  private buildWhere(
-    scope: ScopeContext,
-    query: Partial<ListIssuesQuery> = {},
-  ): Prisma.IssueWhereInput {
+  private buildWhere(scope: ScopeContext, query: Partial<ListIssuesQuery> = {}): Prisma.IssueWhereInput {
     const and: Prisma.IssueWhereInput[] = [];
     if (scope.viewCategoryId) and.push({ categoryId: scope.viewCategoryId });
     const scopeClause = mahallaScopeWhere(scope, {
@@ -285,7 +276,7 @@ export class IssuesService {
     if (query.suspicious) and.push({ isSuspicious: true });
     if (query.duplicates === true) and.push({ duplicateOfId: { not: null } });
     if (query.duplicates === false) and.push({ duplicateOfId: null });
-    if (query.replyPending) and.push({ replyDraft: { not: null }, status:{notIn:CLOSED_STATUSES} });
+    if (query.replyPending) and.push({ replyDraft: { not: null }, status: { notIn: CLOSED_STATUSES } });
     if (query.rejectPending === true) {
       and.push({ rejectPending: true, status: { notIn: CLOSED_STATUSES } });
     }
@@ -300,9 +291,7 @@ export class IssuesService {
       }
     }
     if (query.to) {
-      const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(query.to)
-        ? `${query.to}T23:59:59.999Z`
-        : query.to;
+      const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(query.to) ? `${query.to}T23:59:59.999Z` : query.to;
       const toDate = new Date(rawTo);
       if (!Number.isNaN(toDate.getTime())) {
         and.push({ createdAt: { lte: toDate } });
@@ -371,9 +360,7 @@ export class IssuesService {
         : null,
       dueAt: issue.dueAt,
       isOverdue:
-        issue.dueAt !== null &&
-        issue.dueAt.getTime() < now &&
-        !CLOSED_STATUSES.includes(issue.status),
+        issue.dueAt !== null && issue.dueAt.getTime() < now && !CLOSED_STATUSES.includes(issue.status),
       commentCount: issue._count.comments,
       duplicateCount: issue._count.duplicates,
       attachmentCount: issue.attachments.length,
@@ -383,7 +370,8 @@ export class IssuesService {
       duplicateOfId: scope.viewCategoryId ? null : issue.duplicateOfId,
       isSuspicious: issue.isSuspicious,
       suspicionReason: issue.suspicionReason,
-      replyDraft: issue.replyDraft, replyReviewReason:issue.replyReviewReason,
+      replyDraft: issue.replyDraft,
+      replyReviewReason: issue.replyReviewReason,
       rejectPending: issue.rejectPending,
       rejectRequestReason: issue.rejectRequestReason,
       rejectRequestedAt: issue.rejectRequestedAt,
@@ -395,6 +383,68 @@ export class IssuesService {
     }));
 
     return paginate(items, total, query);
+  }
+
+  private inboxFilter(scope: ScopeContext): Prisma.IssueCommentWhereInput {
+    if (scope.scopeKind !== "district" || !scope.districtId || !["operator", "viewer"].includes(scope.role))
+      throw new ForbiddenException("Faqat hudud operatori va mas’ul uchun");
+    return {
+      replyToId: { not: null },
+      issue: {
+        mahalla: { districtId: scope.districtId },
+        ...(scope.role === "viewer" ? { assigneeId: scope.userId } : {}),
+      },
+    };
+  }
+
+  async inbox(scope: ScopeContext, query: import("../../common/dto/pagination.dto").PaginationQuery) {
+    const where = this.inboxFilter(scope);
+    const [rows, total, unread] = await Promise.all([
+      this.prisma.issueComment.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: query.skip,
+        take: query.limit,
+        select: {
+          id: true,
+          delivery: true,
+          readBy: true,
+          body: true,
+          createdAt: true,
+          issue: {
+            select: {
+              id: true,
+              title: true,
+              publicNo: true,
+              category: { select: { name: true } },
+              mahalla: { select: { name: true } },
+            },
+          },
+        },
+      }),
+      this.prisma.issueComment.count({ where }),
+      this.prisma.issueComment.count({ where: { ...where, NOT: { readBy: { has: scope.userId } } } }),
+    ]);
+    return {
+      ...paginate(
+        rows.map(({ readBy, ...row }) => ({ ...row, read: readBy.includes(scope.userId) })),
+        total,
+        query,
+      ),
+      unread,
+    };
+  }
+
+  async readReply(scope: ScopeContext, id: string) {
+    await this.prisma.issueComment.updateMany({
+      where: {
+        ...this.inboxFilter(scope),
+        id,
+        NOT: { readBy: { has: scope.userId } },
+      },
+      data: { readBy: { push: scope.userId } },
+    });
+    return { id };
   }
 
   async findOne(id: string, scope: ScopeContext) {
@@ -414,7 +464,14 @@ export class IssuesService {
         assignee: { select: { id: true, firstName: true, lastName: true } },
         author: { select: { id: true, firstName: true, lastName: true } },
         citizen: {
-          select: { id: true, firstName: true, lastName: true, username: true, phone: true, telegramId: true },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            username: true,
+            phone: true,
+            telegramId: true,
+          },
         },
         reviewer: { select: { id: true, firstName: true, lastName: true } },
         rejectRequestedUser: { select: { id: true, firstName: true, lastName: true } },
@@ -512,6 +569,14 @@ export class IssuesService {
 
     return {
       ...issue,
+      comments: issue.comments
+        .filter(
+          (c) =>
+            !c.replyToId ||
+            (scope.scopeKind === "district" &&
+              (scope.role === "operator" || issue.assigneeId === scope.userId)),
+        )
+        .map(({ incomingKey, readBy, ...c }) => c),
       ...(scope.viewCategoryId ? { duplicates: [], duplicateOf: null, duplicateOfId: null } : {}),
       channel: this.deriveChannel(issue.source, issue.sourceMeta),
       signalGroupKey: effectiveGroupKey,
@@ -522,11 +587,7 @@ export class IssuesService {
 
   async getStats(scope: ScopeContext, query: Partial<ListIssuesQuery> = {}) {
     const where = this.buildWhere(scope, query);
-    const {
-      status: _status,
-      rejectPending: _rejectPending,
-      ...queryWithoutStatus
-    } = query;
+    const { status: _status, rejectPending: _rejectPending, ...queryWithoutStatus } = query;
     const whereWithoutStatus = this.buildWhere(scope, queryWithoutStatus);
 
     const deadlineNow = new Date();
@@ -546,14 +607,25 @@ export class IssuesService {
       }),
       this.prisma.issue.count({
         where: {
+          AND: [whereWithoutStatus, { rejectPending: true, status: { notIn: CLOSED_STATUSES } }],
+        },
+      }),
+      this.prisma.issue.count({
+        where: {
           AND: [
             whereWithoutStatus,
-            { rejectPending: true, status: { notIn: CLOSED_STATUSES } },
+            {
+              status: { notIn: CLOSED_STATUSES },
+              dueAt: { gte: deadlineNow, lt: new Date(deadlineNow.getTime() + 86400000) },
+            },
           ],
         },
       }),
-      this.prisma.issue.count({where:{AND:[whereWithoutStatus,{status:{notIn:CLOSED_STATUSES},dueAt:{gte:deadlineNow,lt:new Date(deadlineNow.getTime()+86400000)}}]}}),
-      this.prisma.issue.count({where:{AND:[whereWithoutStatus,{status:{notIn:CLOSED_STATUSES},replyDraft:{not:null}}]}}),
+      this.prisma.issue.count({
+        where: {
+          AND: [whereWithoutStatus, { status: { notIn: CLOSED_STATUSES }, replyDraft: { not: null } }],
+        },
+      }),
     ]);
 
     const counts: Record<string, number> = {
@@ -579,7 +651,9 @@ export class IssuesService {
       resolveRate,
       unmapped,
       unassignedMahalla: unmapped,
-      rejectPending, dueSoon, replyPending,
+      rejectPending,
+      dueSoon,
+      replyPending,
     };
   }
 
@@ -621,9 +695,7 @@ export class IssuesService {
         // yangilanadi, aks holda panel eski manbani ko'rsatib,
         // "yo'nalish SLA'si" deb yolg'on gapirardi.
         ...(dto.dueAt !== undefined ? { dueSource: dto.dueAt ? "manual" : null } : {}),
-        ...(dto.assigneeId && issue.status === IssueStatus.new
-          ? { status: IssueStatus.in_progress }
-          : {}),
+        ...(dto.assigneeId && issue.status === IssueStatus.new ? { status: IssueStatus.in_progress } : {}),
       },
       select: { id: true, assigneeId: true, status: true, dueAt: true },
     });
@@ -641,78 +713,130 @@ export class IssuesService {
 
   /** Hududni (MFY) qo'lda biriktirish va xohishga ko'ra ijrochini avtomatik belgilash. */
 
-  async distribute(id:string, categoryIds:string[], scope:ScopeContext) {
+  async distribute(id: string, categoryIds: string[], scope: ScopeContext) {
     if (scope.role === "viewer") throw new ForbiddenException();
-    const items = await this.prisma.$transaction(async tx => {
-      const source = await tx.issue.findUnique({where:{id}, include:{
-        mahalla:{select:{districtId:true}}, signal:true,
-        attachments:{select:{kind:true,path:true,mimeType:true,size:true,originalName:true}}
-      }});
+    const items = await this.prisma.$transaction(async (tx) => {
+      const source = await tx.issue.findUnique({
+        where: { id },
+        include: {
+          mahalla: { select: { districtId: true } },
+          signal: true,
+          attachments: { select: { kind: true, path: true, mimeType: true, size: true, originalName: true } },
+        },
+      });
       if (!source) throw new NotFoundException();
       const districtId = source.mahalla?.districtId;
-      if (!districtId || !canTouchDistrict(scope,districtId) ||
-          (scope.role === "operator" && scope.districtId !== districtId)) throw new ForbiddenException();
+      if (
+        !districtId ||
+        !canTouchDistrict(scope, districtId) ||
+        (scope.role === "operator" && scope.districtId !== districtId)
+      )
+        throw new ForbiddenException();
       if (CLOSED_STATUSES.includes(source.status) || source.rejectPending || source.replyDraft)
         throw new ConflictException("Faqat faol murojaatni yuborish mumkin");
-      const key = source.signalGroupKey ?? source.signal?.groupKey ?? "issue:"+source.id;
+      const key = source.signalGroupKey ?? source.signal?.groupKey ?? "issue:" + source.id;
       await tx.$queryRaw`SELECT id FROM issues WHERE id=${id} OR signal_group_key=${key} ORDER BY id FOR UPDATE`;
-      const active = await tx.issue.findUnique({where:{id,updatedAt:source.updatedAt}});
-      if (!active || categoryIds.includes(source.categoryId) ||
-        await tx.issue.count({where:{signalGroupKey:key,categoryId:{in:categoryIds}}}) ||
-        await tx.groupSignal.count({where:{groupKey:key,categoryId:{in:categoryIds}}}))
+      const active = await tx.issue.findUnique({ where: { id, updatedAt: source.updatedAt } });
+      if (
+        !active ||
+        categoryIds.includes(source.categoryId) ||
+        (await tx.issue.count({ where: { signalGroupKey: key, categoryId: { in: categoryIds } } })) ||
+        (await tx.groupSignal.count({ where: { groupKey: key, categoryId: { in: categoryIds } } }))
+      )
         throw new ConflictException("Murojaat yangilangan yoki bu yo‘nalishga yuborilgan");
-      const rules=await tx.districtAssignee.findMany({where:{
-        districtId,categoryId:{in:categoryIds},isActive:true,category:{isActive:true},
-        user:{isActive:true,isArchived:false,districtId,scopeKind:"district"}
-      },include:{category:true}});
-      if(rules.length!==categoryIds.length) throw new BadRequestException("Tumanda barcha yo‘nalishlarga faol mas’ul biriktirilishi kerak");
-      if(!source.signalGroupKey) await tx.issue.update({where:{id},data:{signalGroupKey:key}});
-      if(source.signal && !source.signal.groupKey) await tx.groupSignal.update({where:{id:source.signal.id},data:{groupKey:key}});
-      const created=[];
-      for(const rule of rules){
-        const s=source.signal;
-        const record=await tx.issue.create({data:{
-          publicNo:await this.nextPublicNo(tx),categoryId:rule.categoryId,assigneeId:rule.userId,
-          dueAt:new Date(Date.now()+(rule.slaHours ?? rule.category.slaHours)*3600000),dueSource:"rule",
-          title:source.title,body:source.body,authorId:scope.userId,signalGroupKey:key,
-          priority:source.priority,mahallaId:source.mahallaId,address:source.address,lat:source.lat,lng:source.lng,
-          occurredAt:source.occurredAt,isHazard:source.isHazard,attachments:{create:source.attachments},
-          source:source.source, citizenId:source.citizenId, authorChatId:source.authorChatId,
-          sourceMeta:source.sourceMeta ?? Prisma.JsonNull,
-        },select:{id:true,publicNo:true}});
-        if(s) await tx.groupSignal.create({data:{
-          groupKey:key,chatId:s.chatId,messageId:s.messageId,issueId:record.id,isDuplicate:true,
-          kind:s.kind,severity:s.severity,categoryId:rule.categoryId,summary:s.summary,originalText:s.originalText,
-          senderTgId:s.senderTgId,senderName:s.senderName,senderPhone:s.senderPhone,senderUsername:s.senderUsername,
-          sentAt:s.sentAt,status:SignalStatus.attached,attachedBy:scope.userId,attachedAt:new Date(),
-        }});
+      const rules = await tx.districtAssignee.findMany({
+        where: {
+          districtId,
+          categoryId: { in: categoryIds },
+          isActive: true,
+          category: { isActive: true },
+          user: { isActive: true, isArchived: false, districtId, scopeKind: "district" },
+        },
+        include: { category: true },
+      });
+      if (rules.length !== categoryIds.length)
+        throw new BadRequestException("Tumanda barcha yo‘nalishlarga faol mas’ul biriktirilishi kerak");
+      if (!source.signalGroupKey) await tx.issue.update({ where: { id }, data: { signalGroupKey: key } });
+      if (source.signal && !source.signal.groupKey)
+        await tx.groupSignal.update({ where: { id: source.signal.id }, data: { groupKey: key } });
+      const created = [];
+      for (const rule of rules) {
+        const s = source.signal;
+        const record = await tx.issue.create({
+          data: {
+            publicNo: await this.nextPublicNo(tx),
+            categoryId: rule.categoryId,
+            assigneeId: rule.userId,
+            dueAt: new Date(Date.now() + (rule.slaHours ?? rule.category.slaHours) * 3600000),
+            dueSource: "rule",
+            title: source.title,
+            body: source.body,
+            authorId: scope.userId,
+            signalGroupKey: key,
+            priority: source.priority,
+            mahallaId: source.mahallaId,
+            address: source.address,
+            lat: source.lat,
+            lng: source.lng,
+            occurredAt: source.occurredAt,
+            isHazard: source.isHazard,
+            attachments: { create: source.attachments },
+            source: source.source,
+            citizenId: source.citizenId,
+            authorChatId: source.authorChatId,
+            sourceMeta: source.sourceMeta ?? Prisma.JsonNull,
+          },
+          select: { id: true, publicNo: true },
+        });
+        if (s)
+          await tx.groupSignal.create({
+            data: {
+              groupKey: key,
+              chatId: s.chatId,
+              messageId: s.messageId,
+              issueId: record.id,
+              isDuplicate: true,
+              kind: s.kind,
+              severity: s.severity,
+              categoryId: rule.categoryId,
+              summary: s.summary,
+              originalText: s.originalText,
+              senderTgId: s.senderTgId,
+              senderName: s.senderName,
+              senderPhone: s.senderPhone,
+              senderUsername: s.senderUsername,
+              sentAt: s.sentAt,
+              status: SignalStatus.attached,
+              attachedBy: scope.userId,
+              attachedAt: new Date(),
+            },
+          });
         created.push(record);
       }
-      await tx.issueComment.create({data:{issueId:id,userId:scope.userId,isPublic:false,
-        body:"Qo‘shimcha yo‘nalishlarga yuborildi — "+created.map(r=>r.publicNo).join(", ")}});
+      await tx.issueComment.create({
+        data: {
+          issueId: id,
+          userId: scope.userId,
+          isPublic: false,
+          body: "Qo‘shimcha yo‘nalishlarga yuborildi — " + created.map((r) => r.publicNo).join(", "),
+        },
+      });
       return created;
     });
-    for (const item of items) void this.notify.notifyStaffAssigned(item.id,scope.userId).catch(()=>undefined);
+    for (const item of items)
+      void this.notify.notifyStaffAssigned(item.id, scope.userId).catch(() => undefined);
     return items;
   }
 
-  async updateCategory(
-    id: string,
-    dto: UpdateIssueCategoryDto,
-    scope: ScopeContext,
-  ) {
+  async updateCategory(id: string, dto: UpdateIssueCategoryDto, scope: ScopeContext) {
     if (scope.role === "viewer") {
-      throw new ForbiddenException(
-        "Yo'nalishni faqat tuman operatori yoki admin o'zgartira oladi",
-      );
+      throw new ForbiddenException("Yo'nalishni faqat tuman operatori yoki admin o'zgartira oladi");
     }
 
     const issue = await this.loadForWrite(id, scope);
 
     if (CLOSED_STATUSES.includes(issue.status)) {
-      throw new BadRequestException(
-        "Yopilgan murojaatning yo'nalishini o'zgartirib bo'lmaydi",
-      );
+      throw new BadRequestException("Yopilgan murojaatning yo'nalishini o'zgartirib bo'lmaydi");
     }
 
     const nextCategory = await this.prisma.issueCategory.findUnique({
@@ -730,11 +854,7 @@ export class IssuesService {
     const shouldAutoAssign = dto.autoAssign !== false;
     const auto =
       shouldAutoAssign && issue.mahallaId
-        ? await this.rules.fieldsFor(
-            issue.mahallaId,
-            nextCategory.id,
-            nextCategory.slaHours,
-          )
+        ? await this.rules.fieldsFor(issue.mahallaId, nextCategory.id, nextCategory.slaHours)
         : null;
 
     const nextAssigneeId = auto ? auto.assigneeId : issue.assigneeId;
@@ -747,15 +867,13 @@ export class IssuesService {
           ...(auto
             ? {
                 assigneeId: auto.assigneeId,
-                ...(issue.dueSource !== "manual"
-                  ? { dueAt: auto.dueAt, dueSource: "rule" }
-                  : {}),
+                ...(issue.dueSource !== "manual" ? { dueAt: auto.dueAt, dueSource: "rule" } : {}),
               }
             : {}),
         },
       });
 
-      await tx.groupSignal.updateMany({where:{issueId:id},data:{categoryId:nextCategory.id}});
+      await tx.groupSignal.updateMany({ where: { issueId: id }, data: { categoryId: nextCategory.id } });
       await tx.issueComment.create({
         data: {
           issueId: id,
@@ -770,22 +888,14 @@ export class IssuesService {
       `[AUDIT] issue.change_category issueId=${id} from=${issue.categoryId} to=${nextCategory.id} assigneeId=${nextAssigneeId ?? "none"} actor=${scope.userId}`,
     );
 
-    if (
-      nextAssigneeId &&
-      nextAssigneeId !== issue.assigneeId &&
-      nextAssigneeId !== scope.userId
-    ) {
+    if (nextAssigneeId && nextAssigneeId !== issue.assigneeId && nextAssigneeId !== scope.userId) {
       void this.notify.notifyStaffAssigned(id, scope.userId).catch(() => undefined);
     }
 
     return this.findOne(id, scope);
   }
 
-  async updateTerritory(
-    id: string,
-    dto: UpdateIssueTerritoryDto,
-    scope: ScopeContext,
-  ) {
+  async updateTerritory(id: string, dto: UpdateIssueTerritoryDto, scope: ScopeContext) {
     const issue = await this.loadForWrite(id, scope);
 
     const mahalla = await this.prisma.mahalla.findUnique({
@@ -815,11 +925,7 @@ export class IssuesService {
       },
     });
 
-    if (
-      auto?.assigneeId &&
-      auto.assigneeId !== issue.assigneeId &&
-      auto.assigneeId !== scope.userId
-    ) {
+    if (auto?.assigneeId && auto.assigneeId !== issue.assigneeId && auto.assigneeId !== scope.userId) {
       void this.notify.notifyStaffAssigned(id, scope.userId).catch(() => undefined);
     }
 
@@ -842,17 +948,19 @@ export class IssuesService {
     const issue = await this.loadForWrite(id, scope);
 
     if (CLOSED_STATUSES.includes(issue.status)) {
-      throw new BadRequestException(
-        "Bu muammo allaqachon yopilgan — qayta ochib, so'ng yoping",
-      );
+      throw new BadRequestException("Bu muammo allaqachon yopilgan — qayta ochib, so'ng yoping");
     }
 
     let resolutionText = dto.resolution.trim();
-    if (issue.source !== IssueSource.signal && resolutionText.length < 10) throw new BadRequestException("Kamida 10 belgi");
+    if (issue.source !== IssueSource.signal && resolutionText.length < 10)
+      throw new BadRequestException("Kamida 10 belgi");
     if (!resolutionText) throw new BadRequestException("Javobni kiriting");
     const approving = dto.approveDraft != null;
     if (approving) {
-      if (scope.role === "viewer" || (scope.role === "operator" && (!scope.districtId || scope.districtId !== issue.mahalla?.districtId))) {
+      if (
+        scope.role === "viewer" ||
+        (scope.role === "operator" && (!scope.districtId || scope.districtId !== issue.mahalla?.districtId))
+      ) {
         throw new ForbiddenException("Tuman operatori tasdig‘i kerak");
       }
       if (dto.rejected || !issue.replyDraft || dto.approveDraft !== issue.replyDraft) {
@@ -862,29 +970,49 @@ export class IssuesService {
       throw new ConflictException("Javob tasdiqlash uchun yuborilgan");
     } else if (!dto.rejected) {
       if (issue.rejectPending) throw new ConflictException("Rad etish so‘rovi ko‘rib chiqilmoqda");
-      const evidence = issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta) ? issue.sourceMeta.originalText : null;
-      const review = await reviewReply([issue.category.name,issue.title,issue.body,typeof evidence === "string" ? evidence : ""].join("\n"), resolutionText);
+      const evidence =
+        issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+          ? issue.sourceMeta.originalText
+          : null;
+      const review = await reviewReply(
+        [issue.category.name, issue.title, issue.body, typeof evidence === "string" ? evidence : ""].join(
+          "\n",
+        ),
+        resolutionText,
+      );
       if (review.reason && issue.source === IssueSource.signal) {
         const result = await this.prisma.issue.updateMany({
-          where:{id,updatedAt:issue.updatedAt,replyDraft:null,status:issue.status},
-          data:{replyDraft:review.text,replyRequester:scope.userId,replyReviewReason:review.reason},
+          where: { id, updatedAt: issue.updatedAt, replyDraft: null, status: issue.status },
+          data: { replyDraft: review.text, replyRequester: scope.userId, replyReviewReason: review.reason },
         });
         if (result.count !== 1) throw new ConflictException("Murojaat yangilangan");
-        await this.prisma.issueComment.create({data:{issueId:id,userId:scope.userId,isPublic:false,
-          body:"Tasdiqqa yuborilgan asl javob — " + resolutionText}});
-        void this.notify.notifyDistrictOperatorsApproval({districtId:issue.mahalla?.districtId,
-          kind:"reply", requesterUserId:scope.userId,directionName:issue.category.orgName || issue.category.name,
-          reason:review.reason, itemLabel:issue.publicNo+" — "+review.text, issueId:id}).catch(()=>undefined);
-        return {id,replyPending:true,status:issue.status};
+        await this.prisma.issueComment.create({
+          data: {
+            issueId: id,
+            userId: scope.userId,
+            isPublic: false,
+            body: "Tasdiqqa yuborilgan asl javob — " + resolutionText,
+          },
+        });
+        void this.notify
+          .notifyDistrictOperatorsApproval({
+            districtId: issue.mahalla?.districtId,
+            kind: "reply",
+            requesterUserId: scope.userId,
+            directionName: issue.category.orgName || issue.category.name,
+            reason: review.reason,
+            itemLabel: issue.publicNo + " — " + review.text,
+            issueId: id,
+          })
+          .catch(() => undefined);
+        return { id, replyPending: true, status: issue.status };
       }
       if (!review.reason) resolutionText = review.text;
     }
 
     if (dto.rejected) {
       if (resolutionText.length < 15) {
-        throw new BadRequestException(
-          "Rad etish sababi kamida 15 ta belgidan iborat bo'lishi kerak",
-        );
+        throw new BadRequestException("Rad etish sababi kamida 15 ta belgidan iborat bo'lishi kerak");
       }
 
       if (scope.role === "viewer") {
@@ -940,9 +1068,12 @@ export class IssuesService {
     const now = new Date();
 
     const updated = await this.prisma.issue.update({
-      where: { id, updatedAt:issue.updatedAt, replyDraft:issue.replyDraft, status:issue.status },
+      where: { id, updatedAt: issue.updatedAt, replyDraft: issue.replyDraft, status: issue.status },
       data: {
-        status, replyDraft:null, replyReviewReason:null, replyRequester:null,
+        status,
+        replyDraft: null,
+        replyReviewReason: null,
+        replyRequester: null,
         resolution: resolutionText,
         reviewedBy: scope.userId,
         reviewedAt: now,
@@ -971,9 +1102,7 @@ export class IssuesService {
           : null;
       const groupChatId = typeof meta?.groupChatId === "string" ? meta.groupChatId : null;
       const messageId =
-        typeof meta?.messageId === "string" || typeof meta?.messageId === "number"
-          ? meta.messageId
-          : null;
+        typeof meta?.messageId === "string" || typeof meta?.messageId === "number" ? meta.messageId : null;
       const senderName = typeof meta?.senderName === "string" ? meta.senderName : "Fuqaro";
       let waitingForSiblings = false;
       let pendingCount = 0;
@@ -999,22 +1128,24 @@ export class IssuesService {
             chatId: groupChatId,
             replyToMessageId: messageId,
             senderName,
-            organizationName: organizationLabel(issue.category,issue.mahalla?.district.name),
+            organizationName: organizationLabel(issue.category, issue.mahalla?.district.name),
             resolution: resolutionText,
             botUsername: "e_murojaat_bot",
           });
-          if (delivered) await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
+          if (delivered)
+            await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
         }
       } else if (groupChatId && messageId) {
         const delivered = await this.notify.sendSignalGroupResolution({
           chatId: groupChatId,
           replyToMessageId: messageId,
           senderName,
-          organizationName: organizationLabel(issue.category,issue.mahalla?.district.name),
+          organizationName: organizationLabel(issue.category, issue.mahalla?.district.name),
           resolution: resolutionText,
           botUsername: "e_murojaat_bot",
         });
-        if (delivered) await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
+        if (delivered)
+          await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
       }
       if (waitingForSiblings) {
         (updated as Record<string, unknown>).waitingForSiblings = true;
@@ -1048,7 +1179,7 @@ export class IssuesService {
         .catch(() => undefined);
     }
 
-    await this.closeDuplicates(id, {...dto,resolution:resolutionText}, scope, updated.publicNo);
+    await this.closeDuplicates(id, { ...dto, resolution: resolutionText }, scope, updated.publicNo);
 
     if (dto.rejected && issue.source === IssueSource.signal && issue.signalGroupKey) {
       void this.maybeSendCombinedGroupReply(issue.signalGroupKey, false).catch(() => undefined);
@@ -1061,12 +1192,12 @@ export class IssuesService {
     signalGroupKey: string,
     force = false,
   ): Promise<{ sent: boolean; alreadySent?: boolean; pendingCount?: number; count?: number }> {
-    if (force && await this.prisma.issue.count({where:{signalGroupKey,replyDraft:{not:null}}})) {
+    if (force && (await this.prisma.issue.count({ where: { signalGroupKey, replyDraft: { not: null } } }))) {
       throw new ConflictException("Avval kutilayotgan javoblarni tasdiqlang");
     }
     const [siblingIssues, openSiblingSignals] = await Promise.all([
       this.prisma.issue.findMany({
-        where: { signalGroupKey, status: { not: IssueStatus.rejected }, groupReplySentAt:null },
+        where: { signalGroupKey, status: { not: IssueStatus.rejected }, groupReplySentAt: null },
         orderBy: { createdAt: "asc" },
         select: {
           id: true,
@@ -1074,7 +1205,7 @@ export class IssuesService {
           resolution: true,
           sourceMeta: true,
           groupReplySentAt: true,
-          mahalla:{select:{district:{select:{name:true}}}},
+          mahalla: { select: { district: { select: { name: true } } } },
           category: { select: { name: true, orgName: true } },
         },
       }),
@@ -1094,7 +1225,9 @@ export class IssuesService {
         return { sent: false, pendingCount: pendingTotal };
       }
     } else if (resolvedSiblings.length === 0) {
-      throw new BadRequestException("Guruhga yuborish uchun kamida bitta hal qilingan murojaat bo'lishi kerak");
+      throw new BadRequestException(
+        "Guruhga yuborish uchun kamida bitta hal qilingan murojaat bo'lishi kerak",
+      );
     }
 
     const now = new Date();
@@ -1102,33 +1235,47 @@ export class IssuesService {
       where: {
         signalGroupKey,
         groupReplySentAt: null,
-        id:{in:resolvedSiblings.map(s=>s.id)}, status:IssueStatus.resolved, replyDraft:null,
+        id: { in: resolvedSiblings.map((s) => s.id) },
+        status: IssueStatus.resolved,
+        replyDraft: null,
       },
       data: { groupReplySentAt: now },
     });
     if (claimed.count === 0) return { sent: false, alreadySent: true };
 
-    const firstMeta = resolvedSiblings.find((s) => s.sourceMeta && typeof s.sourceMeta === "object")?.sourceMeta as Record<string, unknown> | undefined;
+    const firstMeta = resolvedSiblings.find((s) => s.sourceMeta && typeof s.sourceMeta === "object")
+      ?.sourceMeta as Record<string, unknown> | undefined;
     const chatId = typeof firstMeta?.groupChatId === "string" ? firstMeta.groupChatId : null;
-    const msgId = typeof firstMeta?.messageId === "string" || typeof firstMeta?.messageId === "number" ? firstMeta.messageId : null;
+    const msgId =
+      typeof firstMeta?.messageId === "string" || typeof firstMeta?.messageId === "number"
+        ? firstMeta.messageId
+        : null;
     const senderName = typeof firstMeta?.senderName === "string" ? firstMeta.senderName : "Fuqaro";
 
     try {
-      if (!chatId || !msgId || !await this.notify.sendCombinedSignalGroupResolution({
-        chatId,
-        replyToMessageId: msgId,
-        senderName,
-        entries: resolvedSiblings.map((s) => ({
-          organizationName: organizationLabel(s.category,s.mahalla?.district.name),
-          resolution: s.resolution?.trim() || "Murojaat hal qilindi",
-        })),
-        botUsername: "e_murojaat_bot",
-      })) throw new Error("Telegram xabari yuborilmadi");
+      if (
+        !chatId ||
+        !msgId ||
+        !(await this.notify.sendCombinedSignalGroupResolution({
+          chatId,
+          replyToMessageId: msgId,
+          senderName,
+          entries: resolvedSiblings.map((s) => ({
+            organizationName: organizationLabel(s.category, s.mahalla?.district.name),
+            resolution: s.resolution?.trim() || "Murojaat hal qilindi",
+          })),
+          botUsername: "e_murojaat_bot",
+        }))
+      )
+        throw new Error("Telegram xabari yuborilmadi");
     } catch (error) {
-      await this.prisma.issue.updateMany({where:{signalGroupKey,groupReplySentAt:now,id:{in:resolvedSiblings.map(s=>s.id)}},data:{groupReplySentAt:null}});
+      await this.prisma.issue.updateMany({
+        where: { signalGroupKey, groupReplySentAt: now, id: { in: resolvedSiblings.map((s) => s.id) } },
+        data: { groupReplySentAt: null },
+      });
       this.logger.warn("Telegram javobi yuborilmadi, qayta yuborish mumkin");
       if (force) throw new BadRequestException("Telegram xabari yuborilmadi");
-      return {sent:false};
+      return { sent: false };
     }
     return { sent: true, count: resolvedSiblings.length };
   }
@@ -1150,17 +1297,21 @@ export class IssuesService {
       if (res.alreadySent) {
         throw new ConflictException("Guruhga javob allaqachon yuborilgan");
       }
-      this.logger.log(`[AUDIT] issue.group_reply_forced issueId=${id} actor=${scope.userId} count=${res.count ?? 1}`);
+      this.logger.log(
+        `[AUDIT] issue.group_reply_forced issueId=${id} actor=${scope.userId} count=${res.count ?? 1}`,
+      );
       return { sent: true, count: res.count ?? 1 };
     }
     if (issue.status !== IssueStatus.resolved) {
       throw new BadRequestException("Guruhga javob yuborish uchun murojaat avval hal qilinishi kerak");
     }
-    const meta = issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
-      ? (issue.sourceMeta as Record<string, unknown>)
-      : null;
+    const meta =
+      issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+        ? (issue.sourceMeta as Record<string, unknown>)
+        : null;
     const groupChatId = typeof meta?.groupChatId === "string" ? meta.groupChatId : null;
-    const messageId = typeof meta?.messageId === "string" || typeof meta?.messageId === "number" ? meta.messageId : null;
+    const messageId =
+      typeof meta?.messageId === "string" || typeof meta?.messageId === "number" ? meta.messageId : null;
     const senderName = typeof meta?.senderName === "string" ? meta.senderName : "Fuqaro";
     if (!groupChatId || !messageId) {
       throw new BadRequestException("Guruh xabari ma'lumotlari topilmadi");
@@ -1169,7 +1320,7 @@ export class IssuesService {
       chatId: groupChatId,
       replyToMessageId: messageId,
       senderName,
-      organizationName: organizationLabel(issue.category,issue.mahalla?.district.name),
+      organizationName: organizationLabel(issue.category, issue.mahalla?.district.name),
       resolution: issue.resolution?.trim() || "Murojaat hal qilindi",
       botUsername: "e_murojaat_bot",
     });
@@ -1179,17 +1330,36 @@ export class IssuesService {
     return { sent: true, count: 1 };
   }
 
-  async returnReply(id:string, note:string, scope:ScopeContext) {
-    const issue = await this.loadForWrite(id,scope);
-    if (scope.role === "viewer" || (scope.role === "operator" && (!scope.districtId || scope.districtId !== issue.mahalla?.districtId))) throw new ForbiddenException();
+  async returnReply(id: string, note: string, scope: ScopeContext) {
+    const issue = await this.loadForWrite(id, scope);
+    if (
+      scope.role === "viewer" ||
+      (scope.role === "operator" && (!scope.districtId || scope.districtId !== issue.mahalla?.districtId))
+    )
+      throw new ForbiddenException();
     if (!issue.replyDraft || !note.trim()) throw new BadRequestException("Javob yoki izoh yo‘q");
-    await this.prisma.issue.update({where:{id,updatedAt:issue.updatedAt},data:{
-      replyDraft:null,replyReviewReason:null,replyRequester:null,
-      comments:{create:{userId:scope.userId,isPublic:false,body:"Javob qaytarildi — "+note.trim()}}
-    }});
-    if (issue.replyRequester) void this.notify.notifyStaffReturned({requesterUserId:issue.replyRequester,
-      kind:"reply",label:issue.publicNo,note,linkPath:"/issues/"+id}).catch(()=>undefined);
-    return {id};
+    await this.prisma.issue.update({
+      where: { id, updatedAt: issue.updatedAt },
+      data: {
+        replyDraft: null,
+        replyReviewReason: null,
+        replyRequester: null,
+        comments: {
+          create: { userId: scope.userId, isPublic: false, body: "Javob qaytarildi — " + note.trim() },
+        },
+      },
+    });
+    if (issue.replyRequester)
+      void this.notify
+        .notifyStaffReturned({
+          requesterUserId: issue.replyRequester,
+          kind: "reply",
+          label: issue.publicNo,
+          note,
+          linkPath: "/issues/" + id,
+        })
+        .catch(() => undefined);
+    return { id };
   }
 
   async approveReject(id: string, scope: ScopeContext) {
@@ -1246,12 +1416,7 @@ export class IssuesService {
       void this.maybeSendCombinedGroupReply(issue.signalGroupKey, false).catch(() => undefined);
     }
 
-    await this.closeDuplicates(
-      id,
-      { resolution: reason, rejected: true },
-      scope,
-      updated.publicNo,
-    );
+    await this.closeDuplicates(id, { resolution: reason, rejected: true }, scope, updated.publicNo);
 
     this.logger.log(
       `[AUDIT] issue.reject_approved issueId=${id} publicNo=${updated.publicNo} actor=${scope.userId} requestedBy=${issue.rejectRequestedBy ?? "none"}`,
@@ -1343,7 +1508,9 @@ export class IssuesService {
          * ketardi.
          */
         where: {
-          duplicateOfId: parentId, replyDraft:null, source:{not:IssueSource.signal},
+          duplicateOfId: parentId,
+          replyDraft: null,
+          source: { not: IssueSource.signal },
           status: { notIn: CLOSED_STATUSES },
           isSuspicious: false,
         },
@@ -1392,13 +1559,9 @@ export class IssuesService {
         }
       }
 
-      this.logger.log(
-        `${parentPublicNo}: ${duplicates.length} ta takroriy murojaat birga yopildi`,
-      );
+      this.logger.log(`${parentPublicNo}: ${duplicates.length} ta takroriy murojaat birga yopildi`);
     } catch (error) {
-      this.logger.warn(
-        `Takroriy murojaatlar yopilmadi (${parentId}): ${(error as Error).message}`,
-      );
+      this.logger.warn(`Takroriy murojaatlar yopilmadi (${parentId}): ${(error as Error).message}`);
     }
   }
 
@@ -1440,6 +1603,10 @@ export class IssuesService {
   async addComment(id: string, dto: AddCommentDto, scope: ScopeContext) {
     const issue = await this.loadForWrite(id, scope);
 
+    if (dto.isPublic && issue.source === IssueSource.signal && (issue.replyDraft || issue.rejectPending))
+      throw new ConflictException("Avval operator qarorini kuting");
+    if (dto.isPublic && (dto.body.trim().length < 2 || dto.body.length > 3500))
+      throw new BadRequestException("Ochiq izoh 2–3500 belgidan iborat bo‘lishi kerak");
     const comment = await this.prisma.issueComment.create({
       data: {
         issueId: id,
@@ -1449,25 +1616,116 @@ export class IssuesService {
       },
       include: { user: { select: { id: true, firstName: true, lastName: true } } },
     });
-
-    // ⚠️ FAQAT `isPublic` IZOH TASHQARIGA KETADI. Standart `false`:
-    // ichki muhokama ("bu odam har kuni yozadi") muallifga ketib
-    // qolmasligi kerak. Manzil `replyChatId` dan (bot yoki mobil).
-    const replyChat = this.replyChatId(issue);
-    if (comment.isPublic && replyChat) {
-      await this.notify.sendComment({
-        chatId: replyChat,
-        publicNo: issue.publicNo,
-        body: comment.body,
-      });
+    if (!comment.isPublic) return comment;
+    const meta = (issue.sourceMeta ?? {}) as Record<string, unknown>;
+    const group =
+      issue.source === IssueSource.signal && typeof meta.groupChatId === "string" ? meta.groupChatId : null;
+    const privateChat = this.replyChatId(issue);
+    const sender = String(group ? (meta.senderTgId ?? "") : (issue.citizen?.telegramId ?? privateChat ?? ""));
+    const canReply = /^[1-9][0-9]{0,19}$/.test(sender);
+    const chatId = group ?? privateChat;
+    const validGroup =
+      group &&
+      issue.mahalla?.districtId &&
+      (await this.prisma.telegramGroup.findFirst({
+        where: {
+          chatId: group,
+          mahalla: { districtId: issue.mahalla.districtId },
+          leftAt: null,
+          type: { in: ["group", "supergroup"] },
+        },
+      }));
+    let delivery = "app";
+    if (issue.source === IssueSource.signal || privateChat) {
+      delivery = "failed";
+      if (
+        chatId &&
+        (group ? validGroup : issue.source !== IssueSource.signal && chatId === sender && canReply)
+      ) {
+        const messageId = await this.notify.postComment({
+          chatId,
+          publicNo: issue.publicNo,
+          commentId: comment.id,
+          body: comment.body,
+          title: issue.category.orgName || issue.category.name,
+          replyTo: group ? Number(meta.messageId) || undefined : undefined,
+          canReply,
+        });
+        if (messageId) {
+          delivery = group ? "group" : "bot";
+          if (canReply)
+            await this.prisma.commentPost.create({
+              data: { chatId, messageId, senderId: sender, commentId: comment.id },
+            });
+        }
+      }
     }
-
-    return comment;
+    await this.prisma.issueComment.update({ where: { id: comment.id }, data: { delivery } });
+    return { ...comment, delivery };
   }
 
-  // ───────────────────────────────────────────────────────────────
+  async openThread({ senderId, commentId }: import("./dto/issues.dto").OpenThreadDto) {
+    const post = await this.prisma.commentPost.findFirst({
+      where: { senderId, commentId, chatId: { startsWith: "-" } },
+      include: {
+        comment: {
+          include: {
+            issue: { select: { publicNo: true, category: { select: { orgName: true, name: true } } } },
+          },
+        },
+      },
+    });
+    if (!post || !post.comment.isPublic) return { matched: false };
+    const { issue, body } = post.comment;
+    const messageId = await this.notify.postComment({
+      chatId: senderId,
+      publicNo: issue.publicNo,
+      body,
+      commentId,
+      title: issue.category.orgName || issue.category.name,
+      privatePrompt: true,
+      canReply: true,
+    });
+    if (!messageId) return { matched: false };
+    await this.prisma.commentPost.create({ data: { chatId: senderId, messageId, senderId, commentId } });
+    return { matched: true };
+  }
 
-  /** Yozishdan oldin yuklaydi va qamrovni tekshiradi. */
+  async receiveReply(dto: import("./dto/issues.dto").CitizenReplyDto) {
+    const { chatId, senderId, replyTo, messageId } = dto;
+    const post = await this.prisma.commentPost.findUnique({
+      where: { chatId_messageId: { chatId, messageId: replyTo } },
+      include: {
+        comment: {
+          include: { issue: { select: { id: true, publicNo: true, citizenId: true, assigneeId: true } } },
+        },
+      },
+    });
+    if (!post || !post.comment.isPublic || post.senderId !== senderId || !dto.text.trim())
+      return { matched: false };
+    const { issue } = post.comment;
+    const inserted = await this.prisma.issueComment.createMany({
+      skipDuplicates: true,
+      data: [
+        {
+          issueId: issue.id,
+          citizenId: issue.citizenId,
+          isPublic: false,
+          body: dto.text.trim(),
+          delivery: chatId === senderId ? "privateReply" : "groupReply",
+          incomingKey: chatId + ":" + messageId,
+          replyToId: post.commentId,
+        },
+      ],
+    });
+    if (inserted.count) {
+      const recipient = issue.assigneeId ?? post.comment.userId;
+      if (recipient)
+        void this.notify.alertCitizenReply(issue.id, issue.publicNo, recipient).catch(() => undefined);
+    }
+    return { matched: true };
+  }
+
   private async loadForWrite(id: string, scope: ScopeContext) {
     const issue = await this.prisma.issue.findUnique({
       where: { id },
@@ -1477,7 +1735,10 @@ export class IssuesService {
         title: true,
         status: true,
         rejectPending: true,
-        replyDraft: true, replyRequester: true, body:true, updatedAt:true,
+        replyDraft: true,
+        replyRequester: true,
+        body: true,
+        updatedAt: true,
         rejectRequestReason: true,
         rejectRequestedBy: true,
         source: true,
@@ -1497,13 +1758,17 @@ export class IssuesService {
         // SHAXSIY chatiga (`citizen.telegramId`) boradi. Manzilni bir
         // joydan o'qiymiz — `replyChatId` ikkisidan mavjudini tanlaydi.
         citizen: { select: { telegramId: true } },
-        mahalla: { select: { districtId: true, district:{select:{name:true}} } },
+        mahalla: { select: { districtId: true, district: { select: { name: true } } } },
       },
     });
     if (!issue) throw new NotFoundException("Muammo topilmadi");
 
     this.assertScope(scope, issue.mahalla?.districtId ?? null, issue.mahallaId);
-    if(scope.role === "viewer" && issue.assigneeId !== scope.userId && !scope.assignedCategoryIds?.includes(issue.categoryId))
+    if (
+      scope.role === "viewer" &&
+      issue.assigneeId !== scope.userId &&
+      !scope.assignedCategoryIds?.includes(issue.categoryId)
+    )
       throw new ForbiddenException("Faqat o‘z yo‘nalishingizdagi murojaatga javob bera olasiz");
 
     return issue;
@@ -1535,11 +1800,7 @@ export class IssuesService {
    * keladi va ro'yxatdan O'TMAYDI. Filtr va bu tekshiruv — IKKI
    * alohida himoya va ikkalasi ham kerak.
    */
-  private assertScope(
-    scope: ScopeContext,
-    districtId: string | null,
-    mahallaId: string | null,
-  ): void {
+  private assertScope(scope: ScopeContext, districtId: string | null, mahallaId: string | null): void {
     if (isProvinceWide(scope)) return;
 
     // ⚠️ HUDUDI QO'YILMAGAN MUAMMO (botdan kelgani) — faqat VILOYAT
@@ -1547,9 +1808,7 @@ export class IssuesService {
     // emas va "menikidir" deb qabul qilish boshqa tumanning ishiga
     // aralashish bo'lardi.
     if (mahallaId === null) {
-      throw new ForbiddenException(
-        "Hududi belgilanmagan murojaat — viloyat darajasida ko'riladi",
-      );
+      throw new ForbiddenException("Hududi belgilanmagan murojaat — viloyat darajasida ko'riladi");
     }
 
     if (!canTouchDistrict(scope, districtId)) {
