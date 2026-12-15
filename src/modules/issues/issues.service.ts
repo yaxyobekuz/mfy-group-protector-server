@@ -1,4 +1,5 @@
-import { reviewReply } from "./review";
+import { reviewReply as reviewPrivateReply } from "./review";
+import { reviewGroupReply } from "./group-reply";
 /**
  * MUAMMOLAR — RASMIY MUROJAAT NAVBATI.
  *
@@ -974,12 +975,26 @@ export class IssuesService {
         issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
           ? issue.sourceMeta.originalText
           : null;
-      const review = await reviewReply(
-        [issue.category.name, issue.title, issue.body, typeof evidence === "string" ? evidence : ""].join(
-          "\n",
-        ),
-        resolutionText,
-      );
+      const review =
+        issue.source === IssueSource.signal
+          ? await reviewGroupReply(
+              {
+                category: issue.category.name,
+                title: issue.title,
+                summary: issue.body,
+                original: typeof evidence === "string" ? evidence : "",
+              },
+              resolutionText,
+            )
+          : await reviewPrivateReply(
+              [
+                issue.category.name,
+                issue.title,
+                issue.body,
+                typeof evidence === "string" ? evidence : "",
+              ].join("\n"),
+              resolutionText,
+            );
       if (review.reason && issue.source === IssueSource.signal) {
         const result = await this.prisma.issue.updateMany({
           where: { id, updatedAt: issue.updatedAt, replyDraft: null, status: issue.status },
