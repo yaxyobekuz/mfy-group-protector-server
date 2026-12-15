@@ -3,14 +3,16 @@ import { Prisma } from "@prisma/client";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { HOURS, disputed, freshOutage, utilityMatch, type Domain } from "./ai/andijon";
 
-export const reportSelect = { senderTgId: true, sentAt: true } as const;
-export function tally(reports: { senderTgId: string | null; sentAt: Date }[]) {
-  if (!reports.length) return null;
+export const reportSelect = { id: true, text: true, senderTgId: true, sentAt: true } as const;
+export function tally(reports: { id: string; text: string; senderTgId: string | null; sentAt: Date }[]) {
+  if (reports.length < 2) return null;
+  const preview = reports.slice(-3).map(({ id, text, sentAt }) => ({ id, text, sentAt }));
   return {
     messages: reports.length,
     people: new Set(reports.map((r) => r.senderTgId).filter(Boolean)).size,
     first: reports[0].sentAt,
     last: reports[reports.length - 1].sentAt,
+    preview,
   };
 }
 

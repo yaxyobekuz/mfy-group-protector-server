@@ -951,12 +951,12 @@ export class SignalsService {
       throw new ConflictException("Bu signal allaqachon muammoga biriktirilgan");
     }
 
-    if (signal.messageId) {
+    if (signal.messageId && !(signal.utilityKind && signal.messageCount>1)) {
       const existence = await probeTelegramMessageExists(signal.chatId, signal.messageId);
       if (existence.status === "deleted") {
         await Promise.all([
           this.prisma.groupSignal.deleteMany({
-            where: { id: signal.id, issueId: null },
+            where: { id: signal.id, issueId: null,updatedAt:signal.updatedAt },
           }),
           this.prisma.groupMessage.deleteMany({
             where: { chatId: signal.chatId, messageId: signal.messageId },
@@ -1661,6 +1661,7 @@ export class SignalsService {
         issueId: null,
         status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] },
         messageId: { not: null },
+        OR:[{utilityKind:null},{messageCount:{lte:1}}],
       },
       select: { id: true, chatId: true, messageId: true },
       orderBy: { createdAt: "desc" },
@@ -1673,6 +1674,7 @@ export class SignalsService {
         issueId: { not: null },
         status: SignalStatus.attached,
         messageId: { not: null },
+        OR:[{utilityKind:null},{messageCount:{lte:1}}],
         createdAt: { gte: sevenDaysAgo },
         issue: { status: { in: ["new", "in_progress"] } },
       },
@@ -1710,6 +1712,7 @@ export class SignalsService {
         const removed = await this.prisma.groupSignal.deleteMany({
           where: {
             id: sig.id,
+            OR:[{utilityKind:null},{messageCount:{lte:1}}],
             issueId: null,
             status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] },
           },

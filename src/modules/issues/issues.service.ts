@@ -333,6 +333,7 @@ export class IssuesService {
           citizen: { select: { id: true, firstName: true, lastName: true } },
           rejectRequestedUser: { select: { id: true, firstName: true, lastName: true } },
           attachments: { select: { kind: true } },
+          signal:{select:{id:true,reports:{select:reportSelect,orderBy:{sentAt:"asc"}}}},
           _count: { select: { comments: true, duplicates: true } },
         },
       }),
@@ -343,6 +344,8 @@ export class IssuesService {
 
     const items = issues.map((issue) => ({
       id: issue.id,
+      signalId:issue.signal?.id, mass:issue.signal?tally(issue.signal.reports):null,
+      operatorTask:issue.operatorTask,
       publicNo: issue.publicNo,
       title: issue.title,
       body: issue.body,
