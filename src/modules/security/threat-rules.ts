@@ -388,10 +388,24 @@ export interface FileInput {
  * o'zgartira oladi, lekin fayl nomi foydalanuvchiga KO'RINADI va
  * u aynan shunga ishonadi.
  */
+export function blockedInstaller(file: {fileName?: string; mime?: string}): "apk" | "exe" | null {
+  const name = file.fileName?.normalize("NFKC").toLowerCase().replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu, "") ?? "";
+  const match = name.match(/\.\s*(apk|exe)\s*(?:\.|$)/i);
+  if (match) return match[1] === "apk" ? "apk" : "exe";
+  const mime = file.mime?.split(";")[0]?.trim().toLowerCase();
+  if (mime === "application/vnd.android.package-archive") return "apk";
+  if (mime && ["application/x-msdownload", "application/x-dosexec", "application/x-msdos-program",
+    "application/vnd.microsoft.portable-executable", "application/x-ms-dos-executable"].includes(mime)
+    && !/\.(?:dll|msi|sys|scr)\s*$/i.test(name)) return "exe";
+  return null;
+}
+
 export const inspectFile = (
   file: FileInput,
   config: GuardConfig,
 ): ThreatVerdict | null => {
+  const blocked = blockedInstaller(file);
+  if (blocked) return { kind: "apk_file", reason: "installer_extension:" + blocked };
   if (!config.deleteFiles) return null;
 
   const name = file.fileName?.trim() ?? "";

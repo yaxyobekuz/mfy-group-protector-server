@@ -87,7 +87,7 @@ export class ReportsBreakdownService {
 
     const [activeDirections, allCats, district, assignees] = await Promise.all([
       this.prisma.issueCategory.findMany({
-        where: { isActive: true, parentId: null },
+        where: { isActive: true, parentId: null, id: scope.viewCategoryId ?? undefined },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
         select: { id: true, name: true, orgName: true, color: true },
       }),
@@ -164,10 +164,12 @@ export class ReportsBreakdownService {
     if (provinceWide || effectiveDistrictId) {
       const issueWhere: Prisma.IssueWhereInput = {
         ...(effectiveDistrictId ? { mahalla: { districtId: effectiveDistrictId } } : {}),
+        categoryId: scope.viewCategoryId ?? undefined,
         ...createdAtFilter,
       };
       const signalWhere: Prisma.GroupSignalWhereInput = {
         ...(effectiveDistrictId ? { group: { mahalla: { districtId: effectiveDistrictId } } } : {}),
+        categoryId: scope.viewCategoryId ?? undefined,
         ...createdAtFilter,
       };
       const now = new Date();

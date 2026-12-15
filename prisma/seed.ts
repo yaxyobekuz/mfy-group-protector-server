@@ -76,13 +76,16 @@ const CATEGORIES = [
     slaHours: 24,
   },
   {
-    name: 'Ekologiya va chiqindilar ("Toza hudud")',
-    orgName: "Shahar va tuman ekologiya va iqlim oʻzgarishi boʻlimi (“Toza hudud”)",
-    color: "#22c55e",
-    description: "Maishiy chiqindilar, sanitariya, daraxt kesish va ekologiya masalalari",
-    sortOrder: 50,
-    icon: "trash",
-    slaHours: 24,
+    name: "Ekologiya",
+    orgName: "Ekologiya va iqlim oʻzgarishi boʻlimi",
+    description: "Ifloslanish, noqonuniy chiqindi tashlash yoki yoqish, daraxt kesish",
+    color: "#16A34A", slaHours: 72, icon: "tree", sortOrder: 50,
+  },
+  {
+    name: "Toza hudud",
+    orgName: "“Toza hudud” sanitariya-tozalash xizmati",
+    description: "Maishiy chiqindini yigʻish, olib ketish, grafik, konteyner va xizmat haqi",
+    color: "#0D9488", slaHours: 72, icon: "trash", sortOrder: 55,
   },
   {
     name: 'Ijtimoiy himoya ("Inson")',

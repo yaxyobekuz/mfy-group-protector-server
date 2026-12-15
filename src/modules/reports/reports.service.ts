@@ -144,7 +144,7 @@ export class ReportsService {
 
     const issues = await this.prisma.issue.findMany({
       where: {
-        ...scopeWhere,
+        ...scopeWhere, categoryId: scope.viewCategoryId ?? undefined,
         createdAt: { gte: from },
         ...(allowed ? { mahallaId: { in: allowed.map((row) => row.id) } } : {}),
       },
@@ -251,9 +251,9 @@ export class ReportsService {
         // ⚠️ FUQARO SANOG'I QAMROVGA BOG'LANMAYDI: fuqaro hududiy
         // obyekt emas (`Citizen` da MFY/tuman ixtiyoriy). Jami /
         // bloklangan sanoq butun tizim bo'yicha.
-        this.prisma.citizen.aggregate({ _count: { _all: true } }),
+        this.prisma.citizen.aggregate({ where: scope.viewCategoryId ? {issues:{some:where}} : {}, _count: { _all: true } }),
         this.prisma.citizen.findMany({
-          where: { points: { gt: 0 }, isBlocked: false },
+          where: { points: { gt: 0 }, isBlocked: false, ...(scope.viewCategoryId ? { id: { in: [] } } : {}) },
           orderBy: { points: "desc" },
           take: 5,
           select: {
@@ -286,14 +286,14 @@ export class ReportsService {
 
     const [blockedCitizens, activeCitizens, telegramCitizens, recentCitizens] =
       await Promise.all([
-        this.prisma.citizen.count({ where: { isBlocked: true } }),
+        this.prisma.citizen.count({ where: { ...(scope.viewCategoryId ? {issues:{some:where}} : {}), isBlocked: true } }),
         // "Faol" — kamida bitta murojaat yuborgan.
-        this.prisma.citizen.count({ where: { issues: { some: {} } } }),
+        this.prisma.citizen.count({ where: { issues: { some: scope.viewCategoryId ? where : {} } } }),
         this.prisma.citizen.count({
-          where: { telegramId: { not: null }, isBlocked: false, deletedAt: null },
+          where: { ...(scope.viewCategoryId ? {issues:{some:where}} : {}), telegramId: { not: null }, isBlocked: false, deletedAt: null },
         }),
         this.prisma.citizen.count({
-          where: { lastSeenAt: { gte: since30d }, deletedAt: null },
+          where: { ...(scope.viewCategoryId ? {issues:{some:where}} : {}), lastSeenAt: { gte: since30d }, deletedAt: null },
         }),
       ]);
 
@@ -452,6 +452,7 @@ export class ReportsService {
       const centers = await this.prisma.issue.groupBy({
         by: ["mahallaId"],
         where: {
+          categoryId: scope.viewCategoryId ?? undefined,
           mahallaId: { in: needCenter },
           lat: { not: null },
           lng: { not: null },
@@ -609,6 +610,7 @@ export class ReportsService {
       includeUnassigned: isProvinceWide(scope),
     }) as Prisma.GroupSignalWhereInput;
     const signalAnd: Prisma.GroupSignalWhereInput[] = [];
+    if (scope.viewCategoryId) signalAnd.push({ categoryId: scope.viewCategoryId });
     if (Object.keys(signalScope).length > 0) signalAnd.push(signalScope);
     if (hasPeriod) signalAnd.push({ createdAt: period });
     if (Object.keys(groupFilter).length > 0) signalAnd.push(groupFilter);
@@ -674,7 +676,7 @@ export class ReportsService {
             },
           }),
 
-      categoryFiltered
+      categoryFiltered || scope.viewCategoryId
         ? Promise.resolve([])
         : this.prisma.securityEvent.findMany({
             where: securityWhere,
@@ -834,6 +836,7 @@ export class ReportsService {
 
   private baseWhere(scope: ScopeContext, query: ReportQuery): Prisma.IssueWhereInput {
     const and: Prisma.IssueWhereInput[] = [];
+    if (scope.viewCategoryId) and.push({ categoryId: scope.viewCategoryId });
     const scopeClause = mahallaScopeWhere(scope, {
       includeUnassigned: isProvinceWide(scope),
     }) as Prisma.IssueWhereInput;

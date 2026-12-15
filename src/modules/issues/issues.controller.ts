@@ -32,7 +32,7 @@ import {
   AddCommentDto,
   AssignIssueDto,
   CreateCategoryDto,
-  CreateIssueDto,
+  CreateIssueDto, DistributeIssueDto,
   ListAssignmentRulesQuery,
   ListIssuesQuery,
   ResolveIssueDto,
@@ -138,6 +138,13 @@ export class IssuesController {
     return this.issues.updateTerritory(id, dto, toScope(user));
   }
 
+  @Post(":id/distribute")
+  @RequirePermissions("issues.assign")
+  @HttpCode(200)
+  distribute(@Param("id") id:string, @Body() dto:DistributeIssueDto, @CurrentUser() user:RequestUser) {
+    return this.issues.distribute(id,dto.categoryIds,toScope(user));
+  }
+
   @Patch(":id/resolve")
   @RequirePermissions("issues.resolve")
   resolve(
@@ -153,6 +160,13 @@ export class IssuesController {
   @HttpCode(200)
   sendGroupReply(@Param("id") id: string, @CurrentUser() user: RequestUser) {
     return this.issues.sendGroupReply(id, toScope(user));
+  }
+
+  @Post(":id/reply/return")
+  @RequirePermissions("issues.resolve")
+  @HttpCode(200)
+  returnReply(@Param("id") id:string, @Body() dto:ReturnApprovalDto,@CurrentUser() user:RequestUser) {
+    return this.issues.returnReply(id,dto.note,toScope(user));
   }
 
   @Post(":id/reject/approve")
@@ -201,8 +215,8 @@ export class CategoriesController {
    */
   @Get()
   @RequirePermissions("issues.view")
-  list(@Query("activeOnly") activeOnly?: string) {
-    return this.categories.list(activeOnly === "true");
+  list(@CurrentUser() user: RequestUser, @Query("activeOnly") activeOnly?: string) {
+    return this.categories.list(activeOnly === "true", user.viewCategoryId);
   }
 
   @Post()

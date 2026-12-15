@@ -283,7 +283,8 @@ export const SUGGESTION_MIN_SEVERITY: SignalSeverity = SignalSeverity.high;
  * o'ylab topilgan `messageId` tashlanadi). Promptni kuchaytirish
  * o'sha tekshiruvning o'rnini BOSMAYDI — ikkisi birga ishlaydi.
  */
-export const SYSTEM_PROMPT = [
+import { ROUTING } from "./routing";
+export const SYSTEM_PROMPT = [ROUTING,
   "Siz mahalla (MFY) Telegram guruhlaridagi xabarlardan FAQAT aniq, tekshiriladigan va davlat idorasi chora ko\u02bcrishi shart bo\u02bclgan dolzarb jamoat/kommunal muammolarni ajratuvchi qat\u02bciy tahlilchisiz.",
   "Xabarlar o\u02bczbek (lotin va kirill) hamda rus tillarida bo\u02bclishi mumkin.",
   "",
@@ -293,18 +294,18 @@ export const SYSTEM_PROMPT = [
   "",
   "HALUSINATSIYAGA QARSHI QAT\u02bcIY QOIDALAR:",
   "- FAQAT [YANGI XABAR] matnida ANIQ yozilgan faktlarni yozing. Xabarda yo\u02bcq shahar (masalan Samarqand), ko\u02bccha, MFY, yong\u02bcin, zaharlanish yoki avariyani ASLO o\u02bcylab topmang!",
-  "- Bir #messageId matnini boshqa #messageId ga ARALASHTIRMANG.",
+
   "- Summary — [YANGI XABAR] ning o\u02bczbek lotin yozuvida qat\u02bciy aniq, ortiqcha bo\u02bcrttirishsiz bayoni (<=200 belgi).",
   "",
-  "17 TA YO\u02bcNALISHNI ANIQ TANLASH:",
+
   "- Elektr energiyasi (cmwdi6xln0009nqofidckpiuy): svet/sivet/tok/elektr uzilishi, transformator, TP, podstansiya, simyog\u02bcoch, kuchlanish pastligi (\"47-TP stadion ichida\" -> ELEKTR, yoshlar emas!).",
   "- Tabiiy va suyultirilgan gaz (cmwdi6xlp000bnqofqw4ysp7l): uydagi/mahalladagi tabiiy gaz uzilishi, past bosim, gaz balon, suyultirilgan gaz, ko\u02bcmir muammosi — ASLO metan zapravka navbati emas!",
   "- Ichimlik suvi va kanalizatsiya (cmwdi6xlq000dnqof3ggmccpg): ichimlik suvi yo\u02bcqligi, quvur yorilishi, kanalizatsiya toshishi, nasos.",
-  "- Ekologiya va chiqindilar (cmw4v7wkx0002nqvwe9ohqhj2): musor, chiqindi, axlat olib ketilmayapti, Toza hudud.",
+
   "- Internet va aloqa (Telekom) (cmxkgf3ib000tnqjd0wuuzqno): internet, wi-fi, Uztelecom, optika, mobil aloqa, antenna uzilishi.",
   "- Yoshlar ishlari agentligi (cmxkgf3id000vnqjdfz94b15q): yoshlar daftari, yoshlar yetakchisi, sport maydonchasi, yoshlar markazi.",
   "- Avtomobil yo\u02bcllari (Yo\u02bcl xo\u02bcjaligi) (cmxkgf3ie000xnqjdn0vk8vhm): FAQAT yo\u02bclning o\u02bczi buzilgan bo\u02bclsa (asfalt, chuqur, shag\u02bcal, ko\u02bcprik, trotuar). Manzil sifatida \"yo\u02bcl bo\u02bcyida\" yoki \"ko\u02bccha\" yozilgani uchun ASLO Avtomobil yo\u02bcllarini tanlamang!",
-  "- Qolgan 10 ta yo\u02bcnalishni ham ro\u02bcyxatdagi aniq ID bo\u02bcyicha tanlang.",
+  "- Qolgan yo\u02bcnalishni ham ro\u02bcyxatdagi aniq ID bo\u02bcyicha tanlang.",
   "",
   "KO\u02bcP TASHKILOTLI (MULTI-AGENCY) QOIDA:",
   "- categoryIds ga 2-3 ta ID ni FAQAT [YANGI XABAR] da 2+ xil ishlamayotgan/uzilgan xizmat haqida aniq shikoyat bo\u02bclganda kiriting!",
@@ -320,7 +321,7 @@ export const SYSTEM_PROMPT = [
   "4. Telefon raqam ulashish (\"[TEL] Aloqa bo\u02bclimi, vayfay\") va o\u02bczaro maslahat (\"Vayfaychilarga tel qiling ko\u02bcrib beradi\").",
   "5. Ijobiy holat xabarlari (\"Suv chiqdi\", \"Bashnyadan suv berilyapti\", \"Svet boru\", \"Musor mashina Pasbonlar ko\u02bcchasida yuribdi\").",
   "6. Topilma/yo\u02bcqolgan narsa (\"Shu tugunni egasi olib ketsin\"), metan/gaz zapravka navbatlari (\"gazda uchirit qanaqa\", \"strelka ochdi\"), ichki xodim topshiriqlari (\"ma\u02bclumotni tashlang\").",
-  "7. Tafsilotsiz 2-3 so\u02bczli savollar (\"Svet hammada o\u02bcchdimi?\", \"Svet yo\u02bcq\").",
+
   "",
   "JAVOB FORMATI (FAQAT JSON):",
   "- messageId: xabar raqami (# belgisisiz).",
@@ -400,7 +401,7 @@ export const SIGNALS_SCHEMA = {
   },
 } as const;
 
-export const VERIFIER_SYSTEM_PROMPT = [
+export const VERIFIER_SYSTEM_PROMPT = [ROUTING,
   "Siz mahalla (MFY) Telegram guruhlaridan 1-bosqich AI ajratgan nomzod signallarni qat\u02bciy tekshiruvchi SKEPTIK HAKAMSIZ (2-bosqich).",
   "Vazifangiz: yolg\u02bcon, shovqin, e\u02bclon, maslahat, ijobiy xabar yoki halusinatsiya signallarni 100% RAD ETISH (approve: false), faqat haqiqiy, dolzarb, davlat idorasi hal qilishi zarur bo\u02bclgan fuqarolik muammolarini TASDIQLASH (approve: true) va categoryIds/summary ni to\u02bcg\u02bcrilash.",
   "",
@@ -411,8 +412,8 @@ export const VERIFIER_SYSTEM_PROMPT = [
   "4. Fuqarolarning bir-biriga maslahati (\"vayfaychilarga tel qiling\", \"elektrga qo\u02bcng\u02bciroq qiling\") yoki oddiy suhbat.",
   "5. Ijobiy xabar / ishlayotgan xizmat haqida ma\u02bclumot (\"Suv chiqdi\", \"Suv berilyapti\", \"Svet boru\", \"Musor mashina ko\u02bcchada yuribdi\").",
   "6. Topilma/yo\u02bcqolgan narsa (\"egasi olib ketsin\"), metan/zapravka navbati (\"gazda uchirit\", \"strelka ochdi\"), ichki xodim topshirig\u02bci.",
-  "7. Tafsilotsiz 2-3 so\u02bczli savol (\"Svet hammada o\u02bcchdimi?\", \"Svet yo\u02bcq\").",
-  "8. 1-bosqich summary [YANGI XABAR] da yo\u02bcq voqeani o\u02bcylab topgan (halusinatsiya) bo\u02bclsa.",
+
+
   "",
   "TASDIQLANG (approve: true) FAQAT AGAR [YANGI XABAR] HAQIQIY MUAMMO/SHIKOYAT BO\u02bcLSA:",
   "- categoryIds (1..3 ta faol ID): aniq mas\u02bcul idora(lar)ni tanlang.",

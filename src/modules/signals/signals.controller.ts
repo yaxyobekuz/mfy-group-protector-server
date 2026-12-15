@@ -45,7 +45,8 @@ export class SignalsController {
 
   @Get("status")
   @RequirePermissions("signals.view")
-  status() {
+  status(@CurrentUser() user: RequestUser) {
+    if(user.viewCategoryId) return {aiEnabled:this.ai.isEnabled(), model:this.ai.model, isRunning:false,lastRunAt:null,lastResult:null};
     return {
       aiEnabled: this.ai.isEnabled(),
       model: this.ai.model,

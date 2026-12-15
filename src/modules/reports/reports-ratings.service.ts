@@ -172,12 +172,12 @@ export class ReportsRatingsService {
           select: { id: true, name: true },
         }),
         this.prisma.issueCategory.findMany({
-          where: { isActive: true, parentId: null },
+          where: { isActive: true, parentId: null, id: scope.viewCategoryId ?? undefined },
           orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
           select: { id: true, name: true, orgName: true, icon: true },
         }),
         this.prisma.issue.findMany({
-          where: dateFilter ? { createdAt: dateFilter } : {},
+          where: { categoryId: scope.viewCategoryId ?? undefined, createdAt: dateFilter ?? undefined },
           select: {
             status: true,
             categoryId: true,
@@ -188,7 +188,7 @@ export class ReportsRatingsService {
           },
         }),
         this.prisma.groupSignal.findMany({
-          where: dateFilter ? { createdAt: dateFilter } : {},
+          where: { categoryId: scope.viewCategoryId ?? undefined, createdAt: dateFilter ?? undefined },
           select: {
             status: true,
             isDuplicate: true,

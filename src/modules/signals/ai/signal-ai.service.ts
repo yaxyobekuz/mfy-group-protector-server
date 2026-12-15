@@ -20,7 +20,7 @@ import OpenAI from "openai";
 
 import { env } from "../../../config/env.config";
 import { stripLoneSurrogates, truncate } from "../../../common/text.util";
-import { isNoiseSignal, splitQuotedReply } from "./signal-noise.filter";
+import { isNoiseSignal, splitQuotedReply, serviceFailure } from "./signal-noise.filter";
 
 type UtilityDomain = "power" | "gas" | "water" | "waste" | "road" | "telecom";
 
@@ -68,7 +68,7 @@ function classifyCategoryDomain(cat: AnalyzableCategory): UtilityDomain | null {
   if (/elektr|электр/.test(hay)) return "power";
   if (/gaz|газ/.test(hay)) return "gas";
   if (/ichimlik suv|kanalizatsiya|сув/.test(hay)) return "water";
-  if (/chiqindi|ekologiya|toza hudud/.test(hay)) return "waste";
+  if (/toza hudud/i.test(cat.name)) return "waste";
   if (/avtomobil yo|yo.{0,3}l xo/.test(hay)) return "road";
   if (/internet|aloqa|telekom/.test(hay)) return "telecom";
   return null;
@@ -392,6 +392,33 @@ export class SignalAiService {
       })
       .slice(0, MAX_SIGNALS);
 
+    const recovery: Record<string,string> = {
+      waste: "Maishiy chiqindilarni o‘z vaqtida olib ketish so‘ralmoqda.",
+      gas: "Gaz ta’minotida uzilish borligi aytilmoqda.",
+      power: "Elektr ta’minotida uzilish borligi aytilmoqda.",
+      water: "Suv ta’minotida uzilish borligi aytilmoqda.",
+    };
+    const preserve = (sig: AnalyzedSignal): AnalyzedSignal => {
+      const body = splitQuotedReply(byMessageId.get(sig.messageId)?.text ?? "").newBody;
+      const domain = serviceFailure(body);
+      const id = domain && categoryMeta.domainToId[domain];
+      if (!domain || !id) return sig;
+      const dogs = /(?:итлар|дайди|itlar|собак)/i.test(body) && /тит|соч|tit|soch|рвут|разрыва|растаск/i.test(body);
+      const independent = /тутинг|тутиб|tutib|tuting|ловит|отлов|тишла|tishla|укус|ҳужум|хужум|hujum|напал/i.test(body);
+      const one = domain !== "waste" || (dogs && !independent && !detectUtilityDomains(body).some(d => d !== "waste") && !/maktab|мактаб|банк|касалхона|шифохона|боғча|bog‘cha|qurilish|қурилиш/i.test(body));
+      const ids = one ? [id] : [...new Set([id,...sig.categoryIds.filter(x => x !== ecologyId)])].slice(0,3);
+      return {...sig,categoryId:id,categoryIds:ids,summary:one && dogs ? recovery.waste : sig.summary};
+    };
+    const ecologyId = categories.find(c => /^ekologiya/i.test(c.name))?.id;
+    for (const src of batch) {
+      const body = splitQuotedReply(src.text).newBody;
+      const domain = serviceFailure(body);
+      const id = domain && categoryMeta.domainToId[domain];
+      if (!id || !domain || seen.has(src.messageId) || isNoiseSignal(body)) continue;
+      signals.push({chatId:src.chatId,messageId:src.messageId,kind:SignalKind.complaint,severity:SignalSeverity.normal,
+        summary:recovery[domain],categoryId:id,categoryIds:[id],confidence:0.9,
+        senderTgId:src.senderTgId,senderName:src.senderName,sentAt:src.sentAt});
+    }
     if (signals.length === 0) {
       return { signals, model: MODEL, consumed: batch };
     }
@@ -399,7 +426,9 @@ export class SignalAiService {
     const candidates: VerificationCandidate[] = signals.map((sig, idx) => {
       const src = byMessageId.get(sig.messageId);
       const split = splitQuotedReply(src?.text ?? sig.summary);
-      const quoted = src?.replyToText?.trim() || split.quotedContext || null;
+      const previous = src?.senderTgId ? batch.filter(m => m.senderTgId === src.senderTgId &&
+        m.sentAt < src.sentAt && src.sentAt.getTime() - m.sentAt.getTime() <= 300000).slice(-2).map(m => m.text).join(" ") : "";
+      const quoted = src?.replyToText?.trim() || split.quotedContext || previous || null;
       return {
         idx,
         newBody: split.newBody || src?.text || sig.summary,
@@ -411,7 +440,7 @@ export class SignalAiService {
 
     const verdicts = await this.verifyCandidateSignals(candidates, categories);
     if (!verdicts) {
-      return { signals, model: MODEL, consumed: batch };
+      return { signals: signals.filter(s => (s.confidence ?? 0) >= MIN_CONFIDENCE).map(preserve), model: MODEL, consumed: batch };
     }
 
     const byIdx = new Map(verdicts.map((v) => [v.idx, v]));
@@ -421,7 +450,12 @@ export class SignalAiService {
     for (let i = 0; i < signals.length; i++) {
       const sig = signals[i];
       const v = byIdx.get(i);
-      if (!v || !v.approve) {
+      if (!v && (sig.confidence ?? 0) < MIN_CONFIDENCE) continue;
+      if (!v || (!v.approve && serviceFailure(candidates[i].newBody))) {
+        verified.push(preserve(sig));
+        continue;
+      }
+      if (!v.approve) {
         rejectedCount++;
         continue;
       }
@@ -445,7 +479,7 @@ export class SignalAiService {
       );
     }
 
-    return { signals: verified, model: MODEL, consumed: batch };
+    return { signals: verified.map(preserve), model: MODEL, consumed: batch };
   }
 
   /**
@@ -829,7 +863,7 @@ export class SignalAiService {
     pushCat(typeof raw.categoryId === "string" ? raw.categoryId : null);
 
     const confidence = typeof raw.confidence === "number" ? raw.confidence : Number(raw.confidence ?? 0);
-    if (!Number.isFinite(confidence) || confidence < MIN_CONFIDENCE) return null;
+    if (!Number.isFinite(confidence) || confidence < 0.7) return null;
 
     const rawSummary = typeof raw.summary === "string" ? raw.summary.replace(/@[a-zA-Z0-9_]+/g, "").trim() : "";
     let cleanSummary = truncate(rawSummary || text, MAX_SUMMARY);

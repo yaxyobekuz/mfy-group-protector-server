@@ -232,6 +232,8 @@ enum UserRole {
 }
 
 model User {
+  viewCategoryId String? @map("view_category_id")
+  viewCategory IssueCategory? @relation("RegionalView", fields: [viewCategoryId], references: [id], onDelete: Restrict)
   id String @id @default(cuid())
 
   /// ⚠️ Login butun tizim bo'ylab YAGONA. Bu study-tracker'dagi
@@ -727,6 +729,7 @@ enum IssuePriority {
 /// ⚠️ BOT YARATMAYDI, faqat FAOL bo'lganlarini ko'rsatadi. Kategoriya
 /// yo'q bo'lsa botdagi oqim BOSHLANMAYDI (`categoryId` majburiy).
 model IssueCategory {
+  regionalViewers User[] @relation("RegionalView")
   id String @id @default(cuid())
 
   name  String  @unique
@@ -802,6 +805,9 @@ model IssueCategory {
 
 /// RASMIY MUROJAAT — ma'muriyat ishlaydigan navbat.
 model Issue {
+  replyDraft String? @map("reply_draft")
+  replyReviewReason String? @map("reply_review_reason")
+  replyRequester String? @map("reply_requester")
   id String @id @default(cuid())
 
   /// Odam o'qiydigan raqam ("MFY-000123").

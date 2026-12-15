@@ -1,3 +1,4 @@
+import { observerPermissions } from "../observer";
 /**
  * KIRISH NAZORATI — token va bot kaliti.
  *
@@ -115,6 +116,7 @@ export class JwtAuthGuard implements CanActivate {
         scopeKind: true,
         districtId: true,
         permissions: true,
+        viewCategoryId: true,
         assignmentRules: { select: { categoryId: true } },
         isActive: true,
         isArchived: true,
@@ -132,14 +134,27 @@ export class JwtAuthGuard implements CanActivate {
       throw new ForbiddenException("Hisob faol emas");
     }
 
+    if (user.role === "viewer" && user.scopeKind === "province") {
+      const controller = context.getClass().name;
+      const route = String(request.route?.path ?? request.path).replace(/\/+$/, "");
+      const ownSession = controller === "AuthController" && /\/(change-password|logout)$/.test(route);
+      if (!ownSession && request.method !== "GET") throw new ForbiddenException("Faqat ko‘rish mumkin");
+      if (user.viewCategoryId) {
+        const allowed = /\/(auth\/me|auth\/change-password|auth\/logout|issues(?:\/(?:stats|:id))?|signals(?:\/(?:stats|counts|status))?|settings|issue-categories|territory\/(?:districts|mahallas|boundaries)|reports\/(?:ratings|direction-breakdown|categories|mobile|mahalla-map|map|district-map|daily|export\/:kind))$/.test(route);
+        if (!allowed || (request.params.kind && !["issues","categories"].includes(String(request.params.kind)))) {
+          throw new ForbiddenException("Faqat o‘z yo‘nalishingizni ko‘rishingiz mumkin");
+        }
+      }
+    }
     const requestUser: RequestUser = {
       id: user.id,
       username: user.username,
       role: user.role,
       scopeKind: user.scopeKind,
       districtId: user.districtId,
-      permissions: user.permissions,
-      assignedCategoryIds: user.assignmentRules.map((r) => r.categoryId),
+      permissions: observerPermissions(user),
+      viewCategoryId: user.viewCategoryId,
+      assignedCategoryIds: user.viewCategoryId ? [user.viewCategoryId] : user.assignmentRules.map((r) => r.categoryId),
     };
 
     (request as Request & { user: RequestUser }).user = requestUser;

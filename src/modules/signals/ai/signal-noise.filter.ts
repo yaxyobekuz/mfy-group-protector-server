@@ -528,6 +528,18 @@ function detectHeuristicNoise(rawBody: string): NoiseReason | null {
   return null;
 }
 
+// Keep explicit service failures even if the message is only two words.
+export function serviceFailure(raw: string): "power" | "gas" | "water" | "waste" | null {
+  const text = raw.toLowerCase().replace(/[’‘ʻʼ'ʼ‛\x60]/g, "").replace(/\s+/g, " ").trim();
+  if (/rahmat|рахмат|раҳмат|спасибо|muammo yoq|муаммо й[ўу][қк]|hal (?:bo|qi)l|bartaraf etildi|ertaga|эртага|завтра|@e_murojaat_bot|e[’']?lon|sotiladi|сотилади|reklama|объявление|https?:/.test(text)) return null;
+  if (/(?:мус[ои]р|чи[қк]инди|ахлат|mus[oi]r|chiqindi|axlat|toza hudud|тоза [ҳх]удуд)/.test(text) &&
+      /олиб (?:кетм|кетилм|кетишм|кетинг|кетсин)|ва[қк]тида келсин|келмади|келмаяп|олмаяп|не (?:вывоз|вывез|забира)|olib (?:ketm|ketilm|ketishm|keting|ketsin)|vaqtida kelsin|kelmadi|kelmayap|kelmaydi|olmayap/.test(text) &&
+      !/ноқонуний|но[қк]онуний|ё[қк]иш|yoqish|noqonuniy|сжига|свалк/.test(text)) return "waste";
+  const m=text.match(/^(?:(?:бизда|маҳаллада|яна|bizda|yana|kechadan beri|кечадан бери|у нас|опять) )*(свет|сивет|ток|электр|svet|tok|elektr|газ|gaz|сув|suv|suw|вода) (?:[яy](?:на|ana) )?(?:й[ўу][қк]|yo[qk]|[ўу]чди|ochdi|uzildi|келмаяпти|kelmayapti|отключили|пропала?)[.! ]*$/u);
+  if (!m) return null;
+  return /газ|gaz/.test(m[1]) ? "gas" : /сув|suv|suw|вода/.test(m[1]) ? "water" : "power";
+}
+
 export function isNoiseSignal(raw: string): boolean {
   return detectNoise(raw) !== null;
 }
@@ -540,6 +552,8 @@ export function detectNoise(rawText: string): NoiseReason | null {
   // ⚠️ Emoji, stiker izohi, faqat raqam — promptdagi 3-holat.
   if (letterCount(text) < 2) return "matn-yo'q";
   const heuristic = detectHeuristicNoise(newBody);
+  if (heuristic && !["qisqa-rozilik","oddiy-savol","hal-qilingan"].includes(heuristic)) return heuristic;
+  if (serviceFailure(newBody)) return null;
   if (heuristic) return heuristic;
 
   // ── 2. FAQAT HAVOLAMI ───────────────────────────────────────────

@@ -230,6 +230,7 @@ export class SignalsJob implements OnModuleInit {
         createdAt: { gte: this.lastRunAt ?? new Date(0) },
       },
       include: {
+        category:{select:{orgName:true}},
         group: {
           select: { title: true, username: true, chatId: true, mahalla: { select: { name: true } } },
         },
@@ -253,6 +254,7 @@ export class SignalsJob implements OnModuleInit {
 
       await this.notify.sendSignalAlert({
         chatIds: config.alertChatIds,
+        organizationName:signal.category?.orgName,
         groupTitle: signal.group.title,
         mahallaName: signal.group.mahalla?.name ?? null,
         summary: signal.summary,

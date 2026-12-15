@@ -64,10 +64,10 @@ export class IssueNotifyService {
     organizationName: string;
     resolution: string;
     botUsername?: string;
-  }): Promise<void> {
-    if (!env.botToken || !input.chatId) return;
+  }): Promise<boolean> {
+    if (!env.botToken || !input.chatId) return false;
     const msgId = Number(input.replyToMessageId);
-    if (!Number.isFinite(msgId) || msgId <= 0) return;
+    if (!Number.isFinite(msgId) || msgId <= 0) return false;
 
     const botUser = (input.botUsername || "e_murojaat_bot").replace(/^@/, "");
     const text = [
@@ -79,7 +79,7 @@ export class IssueNotifyService {
       `<blockquote>Rasmiy murojaat yuborish uchun botimizdan foydalaning: @${this.escapeHtml(botUser)}</blockquote>`,
     ].join("\n");
 
-    await this.sendPayload(
+    return this.sendPayload(
       {
         chat_id: input.chatId,
         text,
@@ -106,7 +106,7 @@ export class IssueNotifyService {
     if (!Number.isFinite(msgId) || msgId <= 0) return false;
 
     if (input.entries.length === 1) {
-      await this.sendSignalGroupResolution({
+      return this.sendSignalGroupResolution({
         chatId: input.chatId,
         replyToMessageId: msgId,
         senderName: input.senderName,
@@ -114,7 +114,6 @@ export class IssueNotifyService {
         resolution: input.entries[0].resolution,
         botUsername: input.botUsername,
       });
-      return true;
     }
 
     const botUser = (input.botUsername || "e_murojaat_bot").replace(/^@/, "");
@@ -139,7 +138,7 @@ export class IssueNotifyService {
       text = buildText(Math.max(80, Math.floor(2400 / input.entries.length)));
     }
 
-    await this.sendPayload(
+    return this.sendPayload(
       {
         chat_id: input.chatId,
         text,
@@ -152,7 +151,6 @@ export class IssueNotifyService {
       },
       "Guruh birlashgan reply xabari yuborilmadi",
     );
-    return true;
   }
 
   async sendComment(input: {
@@ -171,6 +169,7 @@ export class IssueNotifyService {
 
   async sendSignalAlert(input: {
     chatIds: string[];
+    organizationName?:string|null;
     groupTitle: string;
     mahallaName: string | null;
     summary: string;
@@ -184,6 +183,7 @@ export class IssueNotifyService {
       `<b>Guruh:</b> ${this.escapeHtml(input.groupTitle)}`,
     ];
 
+    if (input.organizationName) lines.push("<b>Tashkilot:</b> "+this.escapeHtml(input.organizationName));
     if (input.mahallaName) {
       lines.push(`<b>MFY:</b> ${this.escapeHtml(input.mahallaName)}`);
     }
@@ -254,7 +254,7 @@ export class IssueNotifyService {
         [issue.mahalla?.district?.name, issue.mahalla?.name]
           .filter(Boolean)
           .join(" · ") || "Belgilanmagan";
-      const yonalish = issue.category?.name ?? "Noma'lum";
+      const yonalish = issue.category?.orgName || issue.category?.name || "Noma'lum";
 
       const meta =
         issue.sourceMeta &&
@@ -272,7 +272,7 @@ export class IssueNotifyService {
         `🔔 <b>Yangi murojaat biriktirildi (${this.escapeHtml(issue.publicNo)})</b>`,
         "",
         `<b>Hudud:</b> ${this.escapeHtml(hudud)}`,
-        `<b>Yo'nalish:</b> ${this.escapeHtml(yonalish)}`,
+        `<b>Tashkilot:</b> ${this.escapeHtml(yonalish)}`,
       ];
 
       if (issue.dueAt) {
@@ -303,7 +303,7 @@ export class IssueNotifyService {
 
   async notifyStaffReturned(input: {
     requesterUserId: string | null | undefined;
-    kind: "signal" | "issue";
+    kind: "signal" | "issue" | "reply";
     label: string;
     note: string;
     linkPath: string;
@@ -320,7 +320,7 @@ export class IssueNotifyService {
         return;
       }
 
-      const typeLabel =
+      const typeLabel = input.kind === "reply" ? "Guruhga javob" :
         input.kind === "signal"
           ? "Signal (Muammo emas)"
           : "Murojaat (Rad etish)";
@@ -345,7 +345,8 @@ export class IssueNotifyService {
 
   async notifyDistrictOperatorsApproval(input: {
     districtId: string | null | undefined;
-    kind: "signal" | "issue";
+    kind: "signal" | "issue" | "reply";
+    issueId?: string;
     requesterUserId: string;
     directionName: string | null;
     reason: string;
@@ -374,7 +375,7 @@ export class IssueNotifyService {
 
       if (operators.length === 0) return;
 
-      const kindLabel =
+      const kindLabel = input.kind === "reply" ? "Guruhga javob" :
         input.kind === "signal"
           ? "Signal — Muammo emas"
           : "Murojaat — Rad etish";
@@ -382,7 +383,7 @@ export class IssueNotifyService {
         [requester?.firstName, requester?.lastName].filter(Boolean).join(" ") ||
         requester?.username ||
         "Xodim";
-      const link =
+      const link = input.kind === "reply" ? ADMIN_URL+"/issues/"+input.issueId :
         input.kind === "issue"
           ? `${ADMIN_URL}/approvals?tab=issues`
           : `${ADMIN_URL}/approvals`;
@@ -392,7 +393,7 @@ export class IssueNotifyService {
         "",
         `<b>Turi:</b> ${this.escapeHtml(kindLabel)}`,
         `<b>So'rovchi:</b> ${this.escapeHtml(requesterName)}`,
-        `<b>Yo'nalish:</b> ${this.escapeHtml(input.directionName ?? "Noma'lum")}`,
+        `<b>Tashkilot:</b> ${this.escapeHtml(input.directionName ?? "Noma'lum")}`,
       ];
 
       if (input.itemLabel) {
@@ -432,8 +433,8 @@ export class IssueNotifyService {
   private async sendPayload(
     payload: Record<string, unknown>,
     errorLabel: string,
-  ): Promise<void> {
-    if (!env.botToken) return;
+  ): Promise<boolean> {
+    if (!env.botToken) return false;
 
     const maxAttempts = RETRY_DELAYS_MS.length + 1;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -445,7 +446,7 @@ export class IssueNotifyService {
           signal: AbortSignal.timeout(10_000),
         });
 
-        if (response.ok) return;
+        if (response.ok) return true;
 
         const body = await response.text().catch(() => "");
         if (response.status >= 500 && attempt < RETRY_DELAYS_MS.length) {
@@ -457,7 +458,7 @@ export class IssueNotifyService {
         }
 
         this.logger.warn(`${errorLabel} (${response.status}): ${body}`);
-        return;
+        return false;
       } catch (error) {
         if (attempt < RETRY_DELAYS_MS.length) {
           this.logger.warn(
@@ -467,9 +468,10 @@ export class IssueNotifyService {
           continue;
         }
         this.logger.warn(`${errorLabel}: ${(error as Error).message}`);
-        return;
+        return false;
       }
     }
+    return false;
   }
 
   private escapeHtml(value: string): string {

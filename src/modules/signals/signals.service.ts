@@ -46,7 +46,7 @@ import {
   MAX_RECENT_IN_PROMPT,
   MAX_RECENT_SUMMARY,
 } from "./ai/signal-ai.constants";
-import { detectNoise, fingerprint, isNoiseSignal, topicKey } from "./ai/signal-noise.filter";
+import { detectNoise, fingerprint, isNoiseSignal, serviceFailure, topicKey } from "./ai/signal-noise.filter";
 import { truncate } from "../../common/text.util";
 import type { AttachSignalDto, DuplicateSignalDto, ApproveRerouteSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
 
@@ -367,6 +367,7 @@ export class SignalsService {
         offset += result.consumed.length;
         analyzed += result.consumed.length;
 
+        const unsaved = new Set<string>();
         const sourceByMsgId = new Map(candidateMessages.map((m) => [m.messageId, m]));
       for (const signal of result.signals) {
           /**
@@ -405,7 +406,7 @@ export class SignalsService {
            * tasalli bo'lardi.
            */
           const noise = detectNoise(signal.summary);
-          if (noise) {
+          if (noise && !serviceFailure(sourceByMsgId.get(signal.messageId)?.text ?? "")) {
             filtered += 1;
             continue;
           }
@@ -431,7 +432,8 @@ export class SignalsService {
               ? undefined
               : guard.topics.get(topic);
 
-          const owner = printOwner ?? topicOwner;
+          // A topic alone cannot identify two independent complaints in the same group.
+          const owner = signal.categoryIds.length > 1 || unsaved.size > 0 ? undefined : printOwner;
 
           if (owner) {
             /**
@@ -537,6 +539,7 @@ export class SignalsService {
             // ⚠️ BITTA SIGNAL YOZILMASA QOLGANLARI YOZILADI: aks holda
             // bitta yaroqsiz yozuv butun guruhning tahlilini
             // yo'qotardi.
+            unsaved.add(signal.messageId);
             this.logger.warn(`Signal yozilmadi: ${(error as Error).message}`);
           }
         }
@@ -554,7 +557,7 @@ export class SignalsService {
          * `signal-ai.service.ts#AnalysisResult.consumed` da).
          */
         await this.prisma.groupMessage.updateMany({
-          where: { id: { in: result.consumed.map((message) => message.id) } },
+          where: { id: { in: result.consumed.filter(message => !unsaved.has(message.messageId)).map((message) => message.id) } },
           data: { analyzedAt: new Date() },
         });
       }
@@ -617,6 +620,7 @@ export class SignalsService {
     options: { includeStatus: boolean },
   ): Prisma.GroupSignalWhereInput {
     const and: Prisma.GroupSignalWhereInput[] = [];
+    if (scope.viewCategoryId) and.push({ categoryId: scope.viewCategoryId });
     const scopeClause = signalScopeWhere(scope, {
       includeUnassigned: isProvinceWide(scope),
     }) as Prisma.GroupSignalWhereInput;
@@ -708,7 +712,7 @@ export class SignalsService {
           dismissedUser: { select: { id: true, firstName: true, lastName: true } },
           dismissRequestedUser: { select: { id: true, firstName: true, lastName: true } },
           dismissReviewedUser: { select: { id: true, firstName: true, lastName: true } },
-          issue: { select: { id: true, publicNo: true, status: true } },
+          issue: { select: { id: true, publicNo: true, status: true, categoryId: true } },
         },
       }),
       this.prisma.groupSignal.count({ where }),
@@ -725,7 +729,7 @@ export class SignalsService {
       categoryName: string | null;
       issue: { id: string; publicNo: string; status: string; groupReplySentAt: Date | null } | null;
     }>>();
-    if (groupKeys.length > 0) {
+    if (!scope.viewCategoryId && groupKeys.length > 0) {
       const sibRows = await this.prisma.groupSignal.findMany({
         where: { groupKey: { in: groupKeys } },
         orderBy: { createdAt: "asc" },
@@ -790,7 +794,7 @@ export class SignalsService {
         mahalla: signal.group.mahalla,
       },
       messageLink: this.buildMessageLink(signal.group, signal.messageId),
-      issue: signal.issue,
+      issue: scope.viewCategoryId && signal.issue?.categoryId !== scope.viewCategoryId ? null : signal.issue,
       attachedBy: signal.attachedUser,
       attachedAt: signal.attachedAt,
       dismissedBy: signal.dismissedUser,
@@ -978,6 +982,7 @@ export class SignalsService {
         where: { id, status: { not: SignalStatus.attached } },
         data: {
           status: SignalStatus.attached,
+          categoryId,
           groupKey: signal.groupKey || (signal.chatId + ":" + signal.messageId),
           issueId: created.id,
           attachedBy: scope.userId,
@@ -1134,6 +1139,11 @@ export class SignalsService {
     if (!canTouchDistrict(scope, source.group.mahalla?.districtId ?? null)) {
       throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
     }
+    const districtId = source.group.mahalla?.districtId;
+    if (!districtId || source.status === SignalStatus.dismissed ||
+        (scope.role === "operator" && districtId !== scope.districtId)) {
+      throw new ForbiddenException("Faqat o‘z tumani yoki shahridagi faol signalni yuborish mumkin");
+    }
     const category = await this.prisma.issueCategory.findUnique({
       where: { id: dto.categoryId },
       select: { id: true, name: true, isActive: true },
@@ -1141,7 +1151,7 @@ export class SignalsService {
     if (!category) throw new NotFoundException("Yo'nalish topilmadi");
     if (!category.isActive) throw new BadRequestException("Yo'nalish faol emas");
 
-    const groupKey = source.groupKey || (source.chatId + ":" + source.messageId);
+    const groupKey = source.groupKey || (source.chatId + ":" + (source.messageId ?? source.id));
     if (source.categoryId === category.id) {
       throw new ConflictException("Signal allaqachon shu yo'nalishga tegishli");
     }
@@ -1154,6 +1164,14 @@ export class SignalsService {
     }
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM group_signals WHERE group_key = ${groupKey} OR id = ${source.id} ORDER BY id FOR UPDATE`;
+      if (!await tx.districtAssignee.findFirst({ where: { districtId, categoryId:category.id, isActive:true,
+          user:{districtId,isActive:true,isArchived:false,scopeKind:"district"} },select:{id:true} })) {
+        throw new BadRequestException("Bu yo‘nalishga tumanda faol mas’ul biriktirilmagan");
+      }
+      if (await tx.groupSignal.findFirst({where:{groupKey,categoryId:category.id}})) {
+        throw new ConflictException("Bu yo‘nalishga avval yuborilgan");
+      }
       if (!source.groupKey) {
         await tx.groupSignal.update({ where: { id: source.id }, data: { groupKey } });
       }

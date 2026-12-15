@@ -1,3 +1,4 @@
+import { observerPermissions } from "../../common/observer";
 /**
  * KIRISH — login, token yangilash, chiqish.
  *
@@ -177,6 +178,8 @@ export class AuthService {
         scopeKind: true,
         districtId: true,
         permissions: true,
+        viewCategoryId: true,
+        viewCategory: { select: { id: true, name: true, orgName: true } },
         isActive: true,
         isArchived: true,
         district: { select: { name: true } },
@@ -206,9 +209,9 @@ export class AuthService {
       permissions:
         user.role === "owner"
           ? (ROLE_DEFAULT_PERMISSIONS.admin ?? [])
-          : user.permissions,
-      assignedCategoryIds: user.assignmentRules.map((r) => r.categoryId),
-      assignedCategories: user.assignmentRules.map((r) => ({
+          : observerPermissions(user),
+      assignedCategoryIds: user.viewCategoryId ? [user.viewCategoryId] : user.assignmentRules.map((r) => r.categoryId),
+      assignedCategories: user.viewCategory ? [user.viewCategory] : user.assignmentRules.map((r) => ({
         id: r.category.id,
         name: r.category.name,
         orgName: r.category.orgName ?? null,

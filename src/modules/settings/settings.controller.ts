@@ -18,8 +18,9 @@ export class SettingsController {
    * Sezgir qiymat bu yerda yo'q — API kalitlari `.env` da.
    */
   @Get()
-  get() {
-    return this.settings.get();
+  async get(@CurrentUser() user: RequestUser) {
+    const settings = await this.settings.get();
+    return user.viewCategoryId ? {orgName:settings.orgName} : settings;
   }
 
   @Patch()

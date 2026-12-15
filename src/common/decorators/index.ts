@@ -72,6 +72,7 @@ export interface RequestUser {
   scopeKind: ScopeKind;
   districtId: string | null;
   permissions: string[];
+  viewCategoryId?: string | null;
   assignedCategoryIds: string[];
 }
 

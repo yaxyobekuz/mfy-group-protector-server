@@ -229,7 +229,7 @@ export class TerritoryService {
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       include: {
         district: { select: { id: true, name: true } },
-        _count: { select: { groups: true, issues: true, citizens: true } },
+        _count: { select: { groups: true, issues: { where: { categoryId: scope.viewCategoryId ?? undefined } }, citizens: true } },
       },
     });
 
@@ -243,10 +243,10 @@ export class TerritoryService {
       population: mahalla.population,
       sortOrder: mahalla.sortOrder,
       isArchived: mahalla.isArchived,
-      groupCount: mahalla._count.groups,
+      groupCount: scope.viewCategoryId ? 0 : mahalla._count.groups,
       issueCount: mahalla._count.issues,
-      citizenCount: mahalla._count.citizens,
-      _count: mahalla._count,
+      citizenCount: scope.viewCategoryId ? 0 : mahalla._count.citizens,
+      _count: scope.viewCategoryId ? {issues:mahalla._count.issues, groups:0, citizens:0} : mahalla._count,
       /**
        * ⚠️ POLIGONNING O'ZI EMAS, BOR-YO'QLIGI: bitta MFY
        * chegarasi yuzlab koordinatadan iborat va ro'yxatda ularni

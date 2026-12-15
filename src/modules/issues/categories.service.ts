@@ -24,9 +24,9 @@ export class CategoriesService {
   /**
    * @param activeOnly Bot va tanlov ro'yxatlari uchun `true`.
    */
-  async list(activeOnly = false) {
+  async list(activeOnly = false, viewCategoryId?: string | null) {
     const categories = await this.prisma.issueCategory.findMany({
-      where: activeOnly ? { isActive: true } : {},
+      where: { id: viewCategoryId ?? undefined, ...(activeOnly ? { isActive: true } : {}) },
       /**
        * ⚠️ ARALASH RO'YXAT, DARAJALAR AJRATILMAGAN: ota ham, bola
        * ham bitta massivda qaytadi va kim kimning bolasi ekani

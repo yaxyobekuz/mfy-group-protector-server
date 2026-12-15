@@ -53,7 +53,10 @@ export const MAX_OUTPUT_TOKENS = 4000;
  * emas: toifalar panelda o'zgaradi va ularni promptga muhrlab qo'yish
  * ikkisini ajratib yuborardi.
  */
+import { ROUTING } from "../../signals/ai/routing";
 export const SYSTEM_PROMPT = [
+  ROUTING,
+  "Bu yerda fuqaroning bevosita murojaati beriladi. Bir nechta ish bo‘lsa asosiy so‘rov uchun bitta mas’ulni tanla. Operator boshqa tashkilotlarga ham nusxa yuborishi mumkin.",
   "Siz O'zbekistondagi mahalla (MFY) fuqaro murojaatlarini tasniflaysiz.",
   "Sizga fuqaro yozgan murojaat matni va mavjud YO'NALISHLAR ro'yxati beriladi.",
   "Vazifangiz — murojaatga eng mos keladigan BITTA yo'nalishni tanlash.",

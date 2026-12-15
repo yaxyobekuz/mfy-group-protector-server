@@ -1,6 +1,6 @@
 import { Transform, Type } from "class-transformer";
 import {
-  IsBoolean,
+  IsBoolean, IsArray, ArrayMinSize, ArrayMaxSize, ArrayUnique,
   IsEnum,
   IsIn,
   IsISO8601,
@@ -85,6 +85,7 @@ export class ListIssuesQuery extends PaginationQuery {
    */
   @IsOptional() @toBool() @IsBoolean() duplicates?: boolean;
 
+  @IsOptional() @toBool() @IsBoolean() replyPending?: boolean;
   @IsOptional() @toBool() @IsBoolean() rejectPending?: boolean;
   @IsOptional() @IsString() @MaxLength(32) from?: string;
   @IsOptional() @IsString() @MaxLength(32) to?: string;
@@ -102,12 +103,13 @@ export class AssignIssueDto {
 }
 
 export class ResolveIssueDto {
+  @IsOptional() @IsString() @Length(1,4000) approveDraft?: string;
   /**
    * ⚠️ MAJBURIY VA KAMIDA 10 BELGI: aynan shu matn BOTDAGI
    * MUALLIFGA javob sifatida ketadi. "ok" deb yopilsa, odam
    * mazmunsiz xabar olardi.
    */
-  @IsString() @Length(10, 4000) resolution!: string;
+  @IsString() @Length(1, 4000) resolution!: string;
 
   /** `true` → rad etildi, `false`/berilmagan → hal qilindi. */
   @IsOptional() @IsBoolean() rejected?: boolean;
@@ -216,4 +218,10 @@ export class UpdateIssueTerritoryDto {
   @IsString() mahallaId!: string;
 
   @IsOptional() @IsBoolean() autoAssign?: boolean;
+}
+
+export class DistributeIssueDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(18) @ArrayUnique()
+  @IsString({ each: true }) @Length(1,64,{each:true})
+  categoryIds!: string[];
 }
