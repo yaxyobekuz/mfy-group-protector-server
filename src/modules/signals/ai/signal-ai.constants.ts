@@ -321,6 +321,7 @@ export const SYSTEM_PROMPT = [ROUTING,
   "4. Telefon raqam ulashish (\"[TEL] Aloqa bo\u02bclimi, vayfay\") va o\u02bczaro maslahat (\"Vayfaychilarga tel qiling ko\u02bcrib beradi\").",
   "5. Ijobiy holat xabarlari (\"Suv chiqdi\", \"Bashnyadan suv berilyapti\", \"Svet boru\", \"Musor mashina Pasbonlar ko\u02bcchasida yuribdi\").",
   "6. Topilma/yo\u02bcqolgan narsa (\"Shu tugunni egasi olib ketsin\"), metan/gaz zapravka navbatlari (\"gazda uchirit qanaqa\", \"strelka ochdi\"), ichki xodim topshiriqlari (\"ma\u02bclumotni tashlang\").",
+  "7. Telegram kanallardan uzatilgan/ko\u02bcchirilgan yangiliklar va virusli ogohlantirishlar (#\u0422\u0415\u0417\u041a\u041e\u0420, #\u0422\u0410\u0420\u049a\u0410\u0422\u0418\u041d\u0413, #\u0414\u0410\u04b2\u0428\u0410\u0422, t.me/ havolalari, \"kanaliga a\u02bczo bo\u02bcling\", \"ijtimoiy tarmoqlarda tarqalmoqda\", \"aytilmoqda\"), FVB/IIB/kommunal idoralarning profilaktik murojaatlari, to\u02bclov/billing eslatmalari, MCHJ/firma xizmat reklamalari hamda tabrik/duo/she\u02bcrlar — hatto ularda yong\u02bcin, gaz, elektr yoki suv tilga olingan bo\u02bclsa ham!",
 
   "",
   "JAVOB FORMATI (FAQAT JSON):",
@@ -412,6 +413,7 @@ export const VERIFIER_SYSTEM_PROMPT = [ROUTING,
   "4. Fuqarolarning bir-biriga maslahati (\"vayfaychilarga tel qiling\", \"elektrga qo\u02bcng\u02bciroq qiling\") yoki oddiy suhbat.",
   "5. Ijobiy xabar / ishlayotgan xizmat haqida ma\u02bclumot (\"Suv chiqdi\", \"Suv berilyapti\", \"Svet boru\", \"Musor mashina ko\u02bcchada yuribdi\").",
   "6. Topilma/yo\u02bcqolgan narsa (\"egasi olib ketsin\"), metan/zapravka navbati (\"gazda uchirit\", \"strelka ochdi\"), ichki xodim topshirig\u02bci.",
+  "7. Telegram kanallardan uzatilgan/ko\u02bcchirilgan yangilik, virusli ogohlantirish (#\u0422\u0415\u0417\u041a\u041e\u0420, #\u0422\u0410\u0420\u049a\u0410\u0422\u0418\u041d\u0413, t.me/, \"kanaliga a\u02bczo bo\u02bcling\", \"ijtimoiy tarmoqlarda tarqalmoqda\"), FVB/IIB profilaktik murojaati, to\u02bclov/billing ogohlantirishi, MCHJ xizmat reklamasi yoki tabrik/duo — hatto yong\u02bcin/gaz/svet/suv tilga olingan bo\u02bclsa ham!",
 
 
   "",

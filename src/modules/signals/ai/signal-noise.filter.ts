@@ -381,6 +381,12 @@ export function splitQuotedReply(raw: string): {
   const prefixRe = /^(?:\u21a9\ufe0f?|\u21a9)\s*Javob berilgan xabar:\s*/iu;
   if (prefixRe.test(trimmed)) {
     const rest = trimmed.replace(prefixRe, "");
+    const botFooterMatch = /@e_murojaat_bot[^\n]*\n\n([\s\S]+)$/i.exec(rest);
+    if (botFooterMatch) {
+      const body = botFooterMatch[1].trim();
+      const quoted = rest.slice(0, rest.length - botFooterMatch[1].length).trim();
+      return { newBody: body, quotedContext: quoted || null };
+    }
     const dblIdx = rest.indexOf("\n\n");
     if (dblIdx >= 0) {
       const quoted = rest.slice(0, dblIdx).trim();
@@ -412,7 +418,7 @@ const AD_PROMO_PATTERNS = [
 ];
 
 const HARD_AD_PROMO_RE =
-  /(?:сотилади|сотаман|sotiladi|sotaman|ижарага|ijaraga|ишга\s+таклиф|ishga\s+taklif|ма[к]+а\s*поя|makka\s*poya|ем-?хашак|ажри[қк]\s*[ўу]т|ajriq\s*o'?t|реклама|reklama|арзон\s+нархда|arzon\s+narxda|буюртма\s+беринг|buyurtma\s+bering)/iu;
+  /(?:сотилади|сотаман|sotiladi|sotaman|ижарага|ijaraga|ишга\s+таклиф|ishga\s+taklif|ма[к]+а\s*поя|makka\s*poya|ем-?хашак|ажри[қк]\s*[ўу]т|ajriq\s*o'?t|реклама(?!\s+таш)|reklama(?!\s+tash)|арзон\s+нархда|arzon\s+narxda|буюртма\s+беринг|buyurtma\s+bering)/iu;
 
 const OBITUARY_RE =
   /(?:та[ъ']?зия|taziya|ta'ziya|вафот\s+(?:этди|қилди|килди)|vafot\s+(?:etdi|qildi)|инна\s+лилла[ҳх]|inna\s+lillahi|жаноза|janoza|охирати\s+обод|oxirati\s+obod)/iu;
@@ -421,10 +427,31 @@ const HURMATLI_ADDR_RE =
   /(?:[ҳх]урматли|[hx]urmatli)\s+(?:фу[қк][ао]ролар|а[ҳх]оли|[ҳх]ам[қк]ишло[қк]лар|ма[ҳх]алладошлар|исте[ъ']?молчилар|fuq[ao]rolar|aholi|hamqishloqlar|ma[hx]alladoshlar|iste'?molchilar)/iu;
 
 const OFFICIAL_NOTICE_CUE_RE =
-  /(?:мажлис|йи[ғг]илиш|majlis|yig'?ilish|запас\s+[қк]илиб|zapas\s+qilib|эртага.{0,45}(?:[ўу]чирилади|т[ўу]хтатилади)|ertaga.{0,45}(?:o'?chiriladi|to'?xtatiladi)|та[ъ']?мирлаш\s+ишлари|ta'?mirlash\s+ishlari|профилактика|profilaktika|ва[қк]тинча\s+(?:т[ўу]хтатилади|[ўу]чирилади)|vaqtincha\s+(?:to'?xtatiladi|o'?chiriladi)|ого[ҳх]лантириш|ogohlantirish|фойдаланманг|foydalanmang|э[ъ']?лон|e'?lon|[қк]арздорлик|qarzdorlik)/iu;
+  /(?:мажлис|йи[ғг]илиш|majlis|yig'?ilish|запас\s+[қк]илиб|zapas\s+qilib|эртага.{0,45}(?:[ўу]чирилади|т[ўу]хтатилади)|ertaga.{0,45}(?:o'?chiriladi|to'?xtatiladi)|та[ъ']?мирлаш\s+ишлари|ta'?mirlash\s+ishlari|профилактика|profilaktika|ва[қк]тинча\s+(?:т[ўу]хтатилади|[ўу]чирилади)|vaqtincha\s+(?:to'?xtatiladi|o'?chiriladi)|ого[ҳх]лантириш|ogohlantirish|фойдаланманг|foydalanmang|э[ъ']?лон|e'?lon|[қк]арздорлик|qarzdorlik|коммунал\s+т[ўу]ловларни\s+амалга\s+ошир|kommunal\s+to'?lovlarni\s+amalga\s+oshir|биллинг|billing|к[ўу]мир\s+захираси|ko'?mir\s+zaxirasi|имтиёзли\s+нархларда|imtiyozli\s+narxlarda|[ҳх]ушёр\s+б[ўу]линг|hushyor\s+bo'?ling|э[ҳх]тиёт\s+б[ўу]линг|ehtiyot\s+bo'?ling|этиборли\s+б[ўу]линг|e'?tiborli\s+bo'?ling|мавсумда\s+[ҳх]ар\s+\d+\s+кунда|mavsumda\s+har\s+\d+\s+kunda|[қк]ис[қк]а\s+ра[қк]амига|qisqa\s+raqamiga|ишонч\s+телефони|ishonch\s+telefoni)/iu;
 
 const SAFETY_POSTER_RE =
-  /(?:[қк][ўу]лбола.{0,45}фойдаланманг|qo'?lbola.{0,45}foydalanmang|ис\s+газидан\s+э[ҳх]тиёт|is\s+gazidan\s+ehtiyot|ён[ғг]ин\s+хавфсизлиги\s+[қк]оидалари|yong'?in\s+xavfsizligi\s+qoidalari)/iu;
+  /(?:[қк][ўу]лбола.{0,45}фойдаланманг|qo'?lbola.{0,45}foydalanmang|ис\s+газидан\s+(?:э[ҳх]тиёт|за[ҳх]арланиш.{0,80}(?:олдини\s+олиш|мурожаат|[қк]оида))|is\s+gazidan\s+(?:ehtiyot|zaharlanish.{0,80}(?:oldini\s+olish|murojaat|qoida))|ён[ғг]ин\s+хавфсизлиги\s+[қк]оидалари|yong'?in\s+xavfsizligi\s+qoidalari|ён[ғг]ин\s+[ҳх]одисаларининг\s+олдини\s+олиш|yong'?in\s+hodisalarining\s+oldini\s+olish|бош[қк]армаси\s+бошли[ғг]и(?:нинг\s+[ўу]ринбосари)?.{0,140}мурожаати|boshqarmasi\s+boshlig'?i(?:ning\s+o'?rinbosari)?.{0,140}murojaati|мажбурий\s+тарзда\s+пул\s+йи[ғг]илмайди|majburiy\s+tarzda\s+pul\s+yig'?ilmaydi|мажбурий\s+коммунал\s+т[ўу]ловларга\s+[қк]уйидагилар|majburiy\s+kommunal\s+to'?lovlarga\s+quyidagilar|шуб[ҳх]али\s+[ҳх]олатларда.{0,25}102|shubhali\s+holatlarda.{0,25}102)/iu;
+
+const VIRAL_CHANNEL_REPOST_RE =
+  /(?:(?:^|\s)#(?:тезкор|tezkor|тар[қк]атинг|tarqating|да[ҳх]шат|dahshat|ди[қк]{1,2}ат|diqqat|ого[ҳх](?:_?б[ўу]линг)?|ogoh(?:_?bo'?ling)?|расмий|rasmiy|янгилик(?:лар)?|yangilik(?:lar)?|э[ъ']?лон|elon|реклама|reklama|касб_?хангома\w*|litsenziya\w*)|каналига\s+а[ъ']?зо\s+б[ўу]линг|kanaliga\s+a'?zo\s+bo'?ling|каналга\s+(?:а[ъ']?зо|обуна)\s+б[ўу]линг|kanalga\s+(?:a'?zo|obuna)\s+bo'?ling|уланиш\s+учун\s*[:👉👇➡️\-]*\s*(?:https?:\/\/|t\.me\/|@)|ulanish\s+uchun\s*[:👉👇➡️\-]*\s*(?:https?:\/\/|t\.me\/|@)|ижтимоий\s+тармо[қк]ларда\s+кузатинг|ijtimoiy\s+tarmoqlarda\s+kuzating|каналимизга\s+э[ъ']?лон\s+жойлаш|kanalimizga\s+e'?lon\s+joylash|@[a-z0-9_]{3,}\s+admini?\b|t\.me\/[a-z0-9_]*(?:official|reklama|ish_bor|news|kanal)|ма[ҳх]алла\s+гуру[ҳх]ларига\s+тар[қк]атиб|mahalla\s+guruhlariga\s+tarqatib|гуру[ҳх]ларга\s+тар[қк]атинг|guruhlarga\s+tarqating|я[қк]инларингизга\s+(?:юборинг|тар[қк]атинг|улашинг)|yaqinlaringizga\s+(?:yuboring|tarqating|ulashing)|ижтимоий\s+тармо[қк]ларда\s+тар[қк]алмо[қк]да|ijtimoiy\s+tarmoqlarda\s+tarqalmoqda)/iu;
+
+const NEWS_HEARSAY_RE = /(?:айтилмо[қк]да|aytilmoqda|хабар\s+берилмо[қк]да|xabar\s+berilmoqda)/iu;
+const NEWS_MEDIA_CUE_RE =
+  /(?:#|\(видео\)|\(video\)|[ҳх]ушёрлик|hushyorlik|ого[ҳх]\s+б[ўу]линг|ogoh\s+bo'?ling|@[a-z0-9_]{4,}|t\.me\/|https?:\/\/)/iu;
+
+const COMMERCIAL_SERVICE_AD_RE =
+  /(?:(?:\bmchj\b|\bмчж\b|\booo\b|\bооо\b).{0,140}(?:хизмат\s+[қк]илади|xizmat\s+qiladi|бизга\s+мурожаат\s+[қк]илинг|bizga\s+murojaat\s+qiling|сифатли\s+хизмат|sifatli\s+xizmat)|(?:бизга\s+мурожаат\s+[қк]илинг|bizga\s+murojaat\s+qiling).{0,45}(?:\+?\d[\d\s\-()]{6,}\d|📞|☎️))/iu;
+
+const OFFICIAL_DISPATCH_RE =
+  /(?:(?:а[ҳх]оли\s+гуруп+алари|aholi\s+guruhlari|туман\s+гуруп+алари|tuman\s+guruhlari).{0,60}(?:етказ|хабардор|ого[ҳх]лантир|та[ъ']?кидла)|(?:магистрал\s+газ\s+[қк]увурларида|грс\s*лардаги).{0,100}(?:узилишлар\s+б[ўу]лиши\s+мумкин|чоралари\s+к[ўу]рилмо[қк]да))/iu;
+
+const STAFF_POLL_RE =
+  /(?:[ҳх]урматли|[hx]urmatli)\s+(?:фу[қк][ао]ролар|а[ҳх]оли|ма[ҳх]алладошлар|fuq[ao]rolar|aholi|ma[hx]alladoshlar)\s*[!,.:]?\s*[қк]айси\s+(?:дом|к[ўу]ча|уй|ма[ҳх]алла)ларда\s+(?:газ|свет|сув)\s+й[ўу][қк]\??$/iu;
+
+const BLESSING_POEM_RE =
+  /(?:дугонажонлар|dugonajonlar|дуо\s+[қк]иламан|duo\s+qilaman|юртга\s+тинчлик\s+с[ўу]раб|отам,?\s*онамни.{0,30}жигарларим|жума\s+(?:айёмингиз|муборак)|juma\s+(?:ayyomingiz|muborak)|хайрли\s+тонг\s+азизларим|xayrli\s+tong\s+azizlarim)/iu;
+
+const MULTI_PHONE_RE = /(?:\+998[\d\s\-()]{7,13}|\b9[0-9][\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}\b)/g;
 
 const STAFF_INTERNAL_RE =
   /(?:ма[ъ']?лумотини\s+ташайлар|ma'?lumotini\s+tashaylar|р[ўу]йхатни\s+ташланг|ro'?yxatni\s+tashlang)/iu;
@@ -473,24 +500,73 @@ const HOUSEHOLD_CONTEXT_RE =
 const PLANNED_OUTAGE_NOTICE_RE =
   /(?:та[ъ']?мирлаш\s+ишлари\s+муносабати|ta'?mirlash\s+ishlari\s+munosabati|профилактика\s+ишлари|ва[қк]тинча\s+т[ўу]хтатилади|vaqtincha\s+to'?xtatiladi|сувни\s+запас\s+[қк]илиб|suvni\s+zapas\s+qilib)/iu;
 
-function detectHeuristicNoise(rawBody: string): NoiseReason | null {
-  const trimmed = rawBody.trim().replace(/[\u2018\u2019\u02bb\u02bc`]/g, "'");
-  if (!trimmed) return "matn-yo'q";
+/**
+ * QAT'IY E'LON, REPOST VA REKLAMA DETEKTORI.
+ *
+ * ⚠️ `hazardous()`, `affected()`, `serviceFailure()` va `reconcile()` BU
+ * NATIJANI BEKOR QILA OLMAYDI. Sabab: "Ёнғин хавфсизлиги ходими..." kabi
+ * virusli postlarda "ёнғин", "пожар", "электр", "газ", "сув" so'zlari bor
+ * va avval `hazardous()` shovqin filtrini bosib o'tib, bitta repostdan 3-4
+ * ta `high` signal yaratib yuborardi.
+ *
+ * ⚠️ FAQAT SHUBHASIZ E'LON / REPOST / REKLAMA UCHUN: oddiy "diqqat" yoki
+ * "ehtiyot bo'ling" so'zi bu yerga KIRITILMAYDI — aks holda "Diqqat, sim
+ * uzilib tushdi, ehtiyot bo'linglar!" degan haqiqiy xavf xabari kesilardi.
+ */
+export function detectBroadcastOrPromo(rawText: string): "e'lon-ogohlantirish" | "reklama-elon" | null {
+  const { newBody } = splitQuotedReply(rawText);
+  const trimmed = newBody.trim().replace(/[\u2018\u2019\u02bb\u02bc`]/g, "'");
+  if (!trimmed) return null;
+
   if (BOT_REPLY_ECHO_RE.test(trimmed)) return "e'lon-ogohlantirish";
   if (OBITUARY_RE.test(trimmed)) return "e'lon-ogohlantirish";
-  if (HARD_AD_PROMO_RE.test(trimmed)) return "reklama-elon";
+  if (VIRAL_CHANNEL_REPOST_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (NEWS_HEARSAY_RE.test(trimmed) && NEWS_MEDIA_CUE_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (SAFETY_POSTER_RE.test(trimmed)) return "e'lon-ogohlantirish";
   if (PLANNED_OUTAGE_NOTICE_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (OFFICIAL_DISPATCH_RE.test(trimmed)) return "e'lon-ogohlantirish";
   if (HURMATLI_ADDR_RE.test(trimmed) && OFFICIAL_NOTICE_CUE_RE.test(trimmed)) {
     return "e'lon-ogohlantirish";
   }
-  if (SAFETY_POSTER_RE.test(trimmed)) return "e'lon-ogohlantirish";
+  if (STAFF_POLL_RE.test(trimmed)) return "e'lon-ogohlantirish";
   if (STAFF_INTERNAL_RE.test(trimmed)) return "e'lon-ogohlantirish";
   if (LOST_AND_FOUND_RE.test(trimmed)) return "e'lon-ogohlantirish";
-  if (METAN_DRIVER_RE.test(trimmed) && !HOUSEHOLD_CONTEXT_RE.test(trimmed)) {
-    return "reklama-elon";
-  }
   if (AWARENESS_OR_DELIVERY_PATTERNS.some((re) => re.test(trimmed))) {
     return "e'lon-ogohlantirish";
+  }
+  if (HARD_AD_PROMO_RE.test(trimmed)) return "reklama-elon";
+  if (COMMERCIAL_SERVICE_AD_RE.test(trimmed)) return "reklama-elon";
+  if (
+    trimmed.length < 130 &&
+    !OWN_PROBLEM_VERB_RE.test(trimmed) &&
+    !CIVIC_EMERGENCY_HINT.test(trimmed) &&
+    (trimmed.match(MULTI_PHONE_RE)?.length ?? 0) >= 2
+  ) {
+    return "reklama-elon";
+  }
+  if (
+    BLESSING_POEM_RE.test(trimmed) &&
+    !CIVIC_EMERGENCY_HINT.test(trimmed) &&
+    !/(?:свет|сивет|ток|газ|сув|ахлат|мусор|чи[қк]инди|svet|tok|gaz|suv|axlat|musor|chiqindi)\s+(?:й[ўу][қк]|йок|yo'?q|yuq|[ўу]чди|o'?chdi|келмаяпти|kelmayapti|чи[қк]маяпти|chiqmayapti)/iu.test(
+      trimmed,
+    )
+  ) {
+    return "e'lon-ogohlantirish";
+  }
+  return null;
+}
+
+export function isBroadcastOrPromo(rawText: string): boolean {
+  return detectBroadcastOrPromo(rawText) !== null;
+}
+
+function detectHeuristicNoise(rawBody: string): NoiseReason | null {
+  const trimmed = rawBody.trim().replace(/[\u2018\u2019\u02bb\u02bc`]/g, "'");
+  if (!trimmed) return "matn-yo'q";
+  const broadcast = detectBroadcastOrPromo(trimmed);
+  if (broadcast) return broadcast;
+  if (METAN_DRIVER_RE.test(trimmed) && !HOUSEHOLD_CONTEXT_RE.test(trimmed)) {
+    return "reklama-elon";
   }
   if (
     trimmed.length < 90 &&
@@ -530,6 +606,7 @@ function detectHeuristicNoise(rawBody: string): NoiseReason | null {
 
 // Keep explicit service failures even if the message is only two words.
 export function serviceFailure(raw: string): "power" | "gas" | "water" | "waste" | null {
+  if (isBroadcastOrPromo(raw)) return null;
   const text = raw.toLowerCase().replace(/[’‘ʻʼ'ʼ‛\x60]/g, "").replace(/\s+/g, " ").trim();
   if (/rahmat|рахмат|раҳмат|спасибо|muammo yoq|муаммо й[ўу][қк]|hal (?:bo|qi)l|bartaraf etildi|ertaga|эртага|завтра|@e_murojaat_bot|e[’']?lon|sotiladi|сотилади|reklama|объявление|https?:/.test(text)) return null;
   if (/(?:мус[ои]р|чи[қк]инди|ахлат|mus[oi]r|chiqindi|axlat|toza hudud|тоза [ҳх]удуд)/.test(text) &&

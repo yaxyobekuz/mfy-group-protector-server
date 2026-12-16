@@ -48,7 +48,14 @@ import {
   MAX_RECENT_IN_PROMPT,
   MAX_RECENT_SUMMARY,
 } from "./ai/signal-ai.constants";
-import { detectNoise, fingerprint, isNoiseSignal, serviceFailure, topicKey } from "./ai/signal-noise.filter";
+import {
+  detectNoise,
+  fingerprint,
+  isBroadcastOrPromo,
+  isNoiseSignal,
+  serviceFailure,
+  topicKey,
+} from "./ai/signal-noise.filter";
 import { truncate } from "../../common/text.util";
 import type { AttachSignalDto, DuplicateSignalDto, ApproveRerouteSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
 
@@ -317,10 +324,12 @@ export class SignalsService {
       const preFilteredNoiseIds: string[] = [];
       for (const message of messages) {
         if (
-          isNoiseSignal(message.text) && !affected(message.text,message.replyToText).length &&
-          !/^(bizda|bizlarda|menda) (ham|xam|yam)$/.test(fold(message.text)) &&
-          !hazardous(message.text) &&
-          (!message.replyToText || detectNoise(message.text) !== "aniq-narsa-yo'q")
+          isBroadcastOrPromo(message.text) ||
+          (isNoiseSignal(message.text) &&
+            !affected(message.text, message.replyToText).length &&
+            !/^(bizda|bizlarda|menda) (ham|xam|yam)$/.test(fold(message.text)) &&
+            !hazardous(message.text) &&
+            (!message.replyToText || detectNoise(message.text) !== "aniq-narsa-yo'q"))
         ) {
           preFilteredNoiseIds.push(message.id);
         } else {
@@ -423,6 +432,10 @@ export class SignalsService {
           const noise = detectNoise(signal.summary);
           const source=sourceByMsgId.get(signal.messageId);
           const raw=source?.text??signal.summary;
+          if (isBroadcastOrPromo(raw) || isBroadcastOrPromo(signal.summary)) {
+            filtered += 1;
+            continue;
+          }
           const domainFor=(cat:string|null)=>utilityMatch(categoryName(cat),raw,signal.summary,source?.replyToText);
           if (noise && !domainFor(signal.categoryId) && !hazardous(raw) && !serviceFailure(raw)) {
             filtered += 1;
@@ -1239,6 +1252,50 @@ export class SignalsService {
     const gKey = signal.groupKey || signal.chatId + ":" + signal.messageId;
     void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
     return { id, status: SignalStatus.dismissed };
+  }
+
+  /**
+   * SIGNALNI DARHOL O'CHIRISH — FAQAT `owner` VA `admin` UCHUN.
+   *
+   * Operator va kuzatuvchi (viewer) uchun `dismiss` (sabab + tasdiqlash)
+   * tartibi o'zgarishsiz qoladi. Biriktirilgan (`attached`) signalni
+   * o'chirishga ruxsat berilmaydi.
+   */
+  async remove(id: string, scope: ScopeContext) {
+    if (scope.role !== "owner" && scope.role !== "admin") {
+      throw new ForbiddenException("Faqat ma'mur (admin/owner) signalni darhol o'chira oladi");
+    }
+
+    const signal = await this.prisma.groupSignal.findUnique({
+      where: { id },
+      include: {
+        group: { select: { mahalla: { select: { districtId: true } } } },
+      },
+    });
+    if (!signal) throw new NotFoundException("Signal topilmadi");
+
+    if (!canTouchDistrict(scope, signal.group.mahalla?.districtId ?? null)) {
+      throw new ForbiddenException("Bu signal sizning qamrovingizda emas");
+    }
+
+    if (signal.status === SignalStatus.attached || signal.issueId) {
+      throw new ConflictException(
+        "Muammoga biriktirilgan signalni o'chirib bo'lmaydi — avval muammoni ko'rib chiqing",
+      );
+    }
+
+    await this.prisma.groupSignal.delete({ where: { id } });
+
+    this.logger.log(
+      `[AUDIT] signal.deleted signalId=${id} status=${signal.status} actor=${scope.userId} role=${scope.role}`,
+    );
+
+    if (signal.groupKey || signal.messageId) {
+      const gKey = signal.groupKey || signal.chatId + ":" + signal.messageId;
+      void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
+    }
+
+    return { id, deleted: true };
   }
 
   async duplicate(id: string, dto: DuplicateSignalDto, scope: ScopeContext) {

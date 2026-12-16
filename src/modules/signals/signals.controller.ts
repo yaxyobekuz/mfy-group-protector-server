@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
 import {
   CurrentUser,
   RequirePermissions,
@@ -147,5 +147,12 @@ export class SignalsController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.signals.returnDismiss(id, dto.note, toScope(user));
+  }
+
+  @Delete(":id")
+  @RequirePermissions("signals.dismiss")
+  @HttpCode(200)
+  remove(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.signals.remove(id, toScope(user));
   }
 }

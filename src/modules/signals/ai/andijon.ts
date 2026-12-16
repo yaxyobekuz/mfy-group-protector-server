@@ -1,6 +1,6 @@
 import { SignalKind, SignalSeverity } from "@prisma/client";
 import type { AnalyzableMessage, AnalyzableCategory, AnalyzedSignal } from "./signal-ai.service";
-import { splitQuotedReply } from "./signal-noise.filter";
+import { isBroadcastOrPromo, splitQuotedReply } from "./signal-noise.filter";
 
 export const HOURS = { power: 1, gas: 1, water: 2, waste: 5 } as const;
 export type Domain = keyof typeof HOURS;
@@ -95,6 +95,7 @@ const confirm =
 const exclude =
   /\b(?:elon|ogohlantirish|profilaktika|reklama|sotiladi|ob[y]?avlenie|ertaga .*ochiriladi|zap[aо]s|rasmiy murojaat yuborish|e murojaat bot)\b/;
 export function hazardous(text: string) {
+  if (isBroadcastOrPromo(text)) return false;
   return /gaz(?:i|dan)? (?:hid|xid|siz|chiqay|chikay)|(?:is|tabiiy) gazi siz|zapax gaza|utechka|yongin|yon[gk]in|portla|pojar|avariya xavf|(?:(?<!\bbo)sim|kabel|provod)\w* .{0,30}(?:uzil|tush|osil|yerda|erda|yotib)|tok ur|uchqun|iskrit|elektr toki ur|transformator\w* (?:yonay|portla|tutun)/.test(
     fold(text),
   );
@@ -132,6 +133,7 @@ export function resolvedOnly(t: string) {
   );
 }
 export function affected(text: string, quote?: string | null): Domain[] {
+  if (isBroadcastOrPromo(text)) return [];
   const s = fold(text);
   if (!s || exclude.test(s) || resolvedOnly(text) || /https?:\/\//i.test(text)) return [];
   const follow =
@@ -162,6 +164,7 @@ export function utilityMatch(
   const split = splitQuotedReply(text);
   text = split.newBody;
   quote = quote ?? split.quotedContext;
+  if (isBroadcastOrPromo(text) || isBroadcastOrPromo(summary)) return;
   const k = domainOf(name);
   if (!k || hazardous(text + " " + summary) || resolvedOnly(text)) return;
   const n = fold(text);
@@ -206,6 +209,7 @@ export function reconcile(
   for (const m of batch) {
     const item = byId.get(m.messageId);
     const { newBody: body, quotedContext } = splitQuotedReply(m.text);
+    if (isBroadcastOrPromo(body) || (item && isBroadcastOrPromo(item.summary))) continue;
     const n = fold(body);
     const nearby = m.senderTgId
       ? context
