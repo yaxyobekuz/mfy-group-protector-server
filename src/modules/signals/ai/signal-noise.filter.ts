@@ -424,16 +424,16 @@ const OBITUARY_RE =
   /(?:та[ъ']?зия|taziya|ta'ziya|вафот\s+(?:этди|қилди|килди)|vafot\s+(?:etdi|qildi)|инна\s+лилла[ҳх]|inna\s+lillahi|жаноза|janoza|охирати\s+обод|oxirati\s+obod)/iu;
 
 const HURMATLI_ADDR_RE =
-  /(?:[ҳх]урматли|[hx]urmatli)\s+(?:фу[қк][ао]ролар|а[ҳх]оли|[ҳх]ам[қк]ишло[қк]лар|ма[ҳх]алладошлар|исте[ъ']?молчилар|fuq[ao]rolar|aholi|hamqishloqlar|ma[hx]alladoshlar|iste'?molchilar)/iu;
+  /(?:(?:[ҳх]урматли|[hx]urmatli)\s+(?:[^\n.!?]{0,40}\s+)?(?:фу[қк][ао]ролар\w*|а[ҳх]оли\w*|[ҳх]ам[қк]ишло[қк]лар\w*|ма[ҳх]алладошлар\w*|исте[ъ']?молчилар\w*|fuq[ao]rolar\w*|aholi\w*|hamqishloqlar\w*|ma[hx]alladoshlar\w*|iste'?molchilar\w*)|(?:фу[қк][ао]ролар|а[ҳх]оли|ма[ҳх]алладошлар|исте[ъ']?молчилар|fuq[ao]rolar|aholi|ma[hx]alladoshlar|iste'?molchilar)\s+ди[қк]{1,2}атига|(?:fuq[ao]rolar|aholi|ma[hx]alladoshlar|iste'?molchilar)\s+diqqatiga)/iu;
 
 const OFFICIAL_NOTICE_CUE_RE =
-  /(?:мажлис|йи[ғг]илиш|majlis|yig'?ilish|запас\s+[қк]илиб|zapas\s+qilib|эртага.{0,45}(?:[ўу]чирилади|т[ўу]хтатилади)|ertaga.{0,45}(?:o'?chiriladi|to'?xtatiladi)|та[ъ']?мирлаш\s+ишлари|ta'?mirlash\s+ishlari|профилактика|profilaktika|ва[қк]тинча\s+(?:т[ўу]хтатилади|[ўу]чирилади)|vaqtincha\s+(?:to'?xtatiladi|o'?chiriladi)|ого[ҳх]лантириш|ogohlantirish|фойдаланманг|foydalanmang|э[ъ']?лон|e'?lon|[қк]арздорлик|qarzdorlik|коммунал\s+т[ўу]ловларни\s+амалга\s+ошир|kommunal\s+to'?lovlarni\s+amalga\s+oshir|биллинг|billing|к[ўу]мир\s+захираси|ko'?mir\s+zaxirasi|имтиёзли\s+нархларда|imtiyozli\s+narxlarda|[ҳх]ушёр\s+б[ўу]линг|hushyor\s+bo'?ling|э[ҳх]тиёт\s+б[ўу]линг|ehtiyot\s+bo'?ling|этиборли\s+б[ўу]линг|e'?tiborli\s+bo'?ling|мавсумда\s+[ҳх]ар\s+\d+\s+кунда|mavsumda\s+har\s+\d+\s+kunda|[қк]ис[қк]а\s+ра[қк]амига|qisqa\s+raqamiga|ишонч\s+телефони|ishonch\s+telefoni)/iu;
+  /(?:мажлис|йи[ғг]илиш|majlis|yig'?ilish|запас\s+[қк]илиб|zapas\s+qilib|эртага.{0,45}(?:[ўу]чирилади|т[ўу]хтатилади)|ertaga.{0,45}(?:o'?chiriladi|to'?xtatiladi)|та[ъ']?мирлаш\s+ишлари|ta'?mirlash\s+ishlari|профилактика|profilaktika|ва[қк]тинча\s+(?:т[ўу]хтатилади|[ўу]чирилади)|vaqtincha\s+(?:to'?xtatiladi|o'?chiriladi)|ого[ҳх]лантириш|ogohlantirish|фойдаланманг|foydalanmang|э[ъ']?лон|e'?lon|[қк]ари?здорли[кг]|qari?zdorli[kg]|соли[қк]\s+(?:[қк]арздорлиги|т[ўу]ловлари|мажбурият)|soliq\s+(?:qarzdorligi|to'?lovlari|majburiyat)|коммунал\s+т[ўу]ловларни\s+амалга\s+ошир|kommunal\s+to'?lovlarni\s+amalga\s+oshir|биллинг|billing|[кқ][ўу]мир\s+(?:захираси|омбори|нархи|тар[қк]атиш)|[kq]o'?mir\s+(?:zaxirasi|ombori|narxi|tarqatish)|ажратилган\s+[кқ][ўу]мир|ajratilgan\s+[kq]o'?mir|ё[қк]ил[ғг]и\s+захираси|yoqilg'?i\s+zaxirasi|имтиёзли\s+нархларда|imtiyozli\s+narxlarda|[ҳх]ушёр\s+б[ўу]линг|hushyor\s+bo'?ling|э[ҳх]тиёт\s+б[ўу]линг|ehtiyot\s+bo'?ling|э[ҳх]тиёткорлик\s+билан|ehtiyotkorlik\s+bilan|этиборли\s+б[ўу]линг|e'?tiborli\s+bo'?ling|мавсумда\s+[ҳх]ар\s+\d+\s+кунда|mavsumda\s+har\s+\d+\s+kunda|[қк]ис[қк]а\s+ра[қк]амига|qisqa\s+raqamiga|ишонч\s+телефони|ishonch\s+telefoni|муносабати\s+билан|munosabati\s+bilan|тавсия\s+этамиз|tavsiya\s+etamiz)/iu;
 
 const SAFETY_POSTER_RE =
-  /(?:[қк][ўу]лбола.{0,45}фойдаланманг|qo'?lbola.{0,45}foydalanmang|ис\s+газидан\s+(?:э[ҳх]тиёт|за[ҳх]арланиш.{0,80}(?:олдини\s+олиш|мурожаат|[қк]оида))|is\s+gazidan\s+(?:ehtiyot|zaharlanish.{0,80}(?:oldini\s+olish|murojaat|qoida))|ён[ғг]ин\s+хавфсизлиги\s+[қк]оидалари|yong'?in\s+xavfsizligi\s+qoidalari|ён[ғг]ин\s+[ҳх]одисаларининг\s+олдини\s+олиш|yong'?in\s+hodisalarining\s+oldini\s+olish|бош[қк]армаси\s+бошли[ғг]и(?:нинг\s+[ўу]ринбосари)?.{0,140}мурожаати|boshqarmasi\s+boshlig'?i(?:ning\s+o'?rinbosari)?.{0,140}murojaati|мажбурий\s+тарзда\s+пул\s+йи[ғг]илмайди|majburiy\s+tarzda\s+pul\s+yig'?ilmaydi|мажбурий\s+коммунал\s+т[ўу]ловларга\s+[қк]уйидагилар|majburiy\s+kommunal\s+to'?lovlarga\s+quyidagilar|шуб[ҳх]али\s+[ҳх]олатларда.{0,25}102|shubhali\s+holatlarda.{0,25}102)/iu;
+  /(?:[қк][ўу]лбола.{0,45}фойдаланманг|qo'?lbola.{0,45}foydalanmang|ис\s+газидан\s+(?:э[ҳх]тиёт|за[ҳх]арланиш.{0,80}(?:олдини\s+олиш|мурожаат|[қк]оида))|is\s+gazidan\s+(?:ehtiyot|zaharlanish.{0,80}(?:oldini\s+olish|murojaat|qoida))|ис\s+гази\s*[—–\-:]\s*к[ўу]ринмас\s+[қк]отил|is\s+gazi\s*[—–\-:]\s*k[oö']rinmas\s+qotil|бош[қк]армаси\s+ого[ҳх]лантиради|boshqarmasi\s+ogohlantiradi|ён[ғг]ин\s+хавфсизлиги\s+[қк]оидалари|yong'?in\s+xavfsizligi\s+qoidalari|ён[ғг]ин\s+[ҳх]одисаларининг\s+олдини\s+олиш|yong'?in\s+hodisalarining\s+oldini\s+olish|бош[қк]армаси\s+бошли[ғг]и(?:нинг\s+[ўу]ринбосари)?.{0,140}мурожаати|boshqarmasi\s+boshlig'?i(?:ning\s+o'?rinbosari)?.{0,140}murojaati|мажбурий\s+тарзда\s+пул\s+йи[ғг]илмайди|majburiy\s+tarzda\s+pul\s+yig'?ilmaydi|мажбурий\s+коммунал\s+т[ўу]ловларга\s+[қк]уйидагилар|majburiy\s+kommunal\s+to'?lovlarga\s+quyidagilar|шуб[ҳх]али\s+[ҳх]олатларда.{0,25}102|shubhali\s+holatlarda.{0,25}102)/iu;
 
 const VIRAL_CHANNEL_REPOST_RE =
-  /(?:(?:^|\s)#(?:тезкор|tezkor|тар[қк]атинг|tarqating|да[ҳх]шат|dahshat|ди[қк]{1,2}ат|diqqat|ого[ҳх](?:_?б[ўу]линг)?|ogoh(?:_?bo'?ling)?|расмий|rasmiy|янгилик(?:лар)?|yangilik(?:lar)?|э[ъ']?лон|elon|реклама|reklama|касб_?хангома\w*|litsenziya\w*)|каналига\s+а[ъ']?зо\s+б[ўу]линг|kanaliga\s+a'?zo\s+bo'?ling|каналга\s+(?:а[ъ']?зо|обуна)\s+б[ўу]линг|kanalga\s+(?:a'?zo|obuna)\s+bo'?ling|уланиш\s+учун\s*[:👉👇➡️\-]*\s*(?:https?:\/\/|t\.me\/|@)|ulanish\s+uchun\s*[:👉👇➡️\-]*\s*(?:https?:\/\/|t\.me\/|@)|ижтимоий\s+тармо[қк]ларда\s+кузатинг|ijtimoiy\s+tarmoqlarda\s+kuzating|каналимизга\s+э[ъ']?лон\s+жойлаш|kanalimizga\s+e'?lon\s+joylash|@[a-z0-9_]{3,}\s+admini?\b|t\.me\/[a-z0-9_]*(?:official|reklama|ish_bor|news|kanal)|ма[ҳх]алла\s+гуру[ҳх]ларига\s+тар[қк]атиб|mahalla\s+guruhlariga\s+tarqatib|гуру[ҳх]ларга\s+тар[қк]атинг|guruhlarga\s+tarqating|я[қк]инларингизга\s+(?:юборинг|тар[қк]атинг|улашинг)|yaqinlaringizga\s+(?:yuboring|tarqating|ulashing)|ижтимоий\s+тармо[қк]ларда\s+тар[қк]алмо[қк]да|ijtimoiy\s+tarmoqlarda\s+tarqalmoqda)/iu;
+  /(?:(?:^|\s)#(?:тезкор|tezkor|тар[қк]атинг|tarqating|да[ҳх]шат|dahshat|ди[қк]{1,2}ат|diqqat|ого[ҳх](?:_?б[ўу]линг)?|ogoh(?:_?bo'?ling)?|расмий|rasmiy|янгилик(?:лар)?|yangilik(?:lar)?|э[ъ']?лон|elon|реклама|reklama|долзарб|dolzarb|ана_?б[ўу]лмаса|ana_?bo'?lmasa|шошилинч|shoshilinch|касб_?хангома\w*|litsenziya\w*)|каналига\s+а[ъ']?зо\s+б[ўу]линг|kanaliga\s+a'?zo\s+bo'?ling|каналга\s+(?:а[ъ']?зо|обуна)\s+б[ўу]линг|kanalga\s+(?:a'?zo|obuna)\s+bo'?ling|уланиш\s+учун\s*[:👉👇➡️\-]*\s*(?:https?:\/\/|t\.me\/|@)|ulanish\s+uchun\s*[:👉👇➡️\-]*\s*(?:https?:\/\/|t\.me\/|@)|ижтимоий\s+тармо[қк]ларда\s+кузатинг|ijtimoiy\s+tarmoqlarda\s+kuzating|каналимизга\s+э[ъ']?лон\s+жойлаш|kanalimizga\s+e'?lon\s+joylash|@[a-z0-9_]{3,}\s+admini?\b|t\.me\/[a-z0-9_]*(?:official|reklama|ish_bor|news|kanal)|ма[ҳх]алла\s+гуру[ҳх]ларига\s+тар[қк]атиб|mahalla\s+guruhlariga\s+tarqatib|гуру[ҳх]ларга\s+тар[қк]атинг|guruhlarga\s+tarqating|я[қк]инларингизга\s+(?:юборинг|тар[қк]атинг|улашинг)|yaqinlaringizga\s+(?:yuboring|tarqating|ulashing)|ижтимоий\s+тармо[қк]ларда\s+тар[қк]алмо[қк]да|ijtimoiy\s+tarmoqlarda\s+tarqalmoqda)/iu;
 
 const NEWS_HEARSAY_RE = /(?:айтилмо[қк]да|aytilmoqda|хабар\s+берилмо[қк]да|xabar\s+berilmoqda)/iu;
 const NEWS_MEDIA_CUE_RE =
@@ -443,13 +443,15 @@ const COMMERCIAL_SERVICE_AD_RE =
   /(?:(?:\bmchj\b|\bмчж\b|\booo\b|\bооо\b).{0,140}(?:хизмат\s+[қк]илади|xizmat\s+qiladi|бизга\s+мурожаат\s+[қк]илинг|bizga\s+murojaat\s+qiling|сифатли\s+хизмат|sifatli\s+xizmat)|(?:бизга\s+мурожаат\s+[қк]илинг|bizga\s+murojaat\s+qiling).{0,45}(?:\+?\d[\d\s\-()]{6,}\d|📞|☎️))/iu;
 
 const OFFICIAL_DISPATCH_RE =
-  /(?:(?:а[ҳх]оли\s+гуруп+алари|aholi\s+guruhlari|туман\s+гуруп+алари|tuman\s+guruhlari).{0,60}(?:етказ|хабардор|ого[ҳх]лантир|та[ъ']?кидла)|(?:магистрал\s+газ\s+[қк]увурларида|грс\s*лардаги).{0,100}(?:узилишлар\s+б[ўу]лиши\s+мумкин|чоралари\s+к[ўу]рилмо[қк]да))/iu;
+  /(?:(?:а[ҳх]оли\s+гуруп+алари|aholi\s+guruhlari|туман\s+гуруп+алари|tuman\s+guruhlari).{0,60}(?:етказ|хабардор|ого[ҳх]лантир|та[ъ']?кидла)|(?:магистрал\s+газ\s+[қк]увурларида|грс\s*ларда[нг]и?).{0,100}(?:узилишлар\s+б[ўу]лиши\s+мумкин|чоралари\s+к[ўу]рилмо[қк]да|магистрал\s+босими.{0,40}тушиб|босимлар\s+жойига\s+туш))/iu;
 
 const STAFF_POLL_RE =
   /(?:[ҳх]урматли|[hx]urmatli)\s+(?:фу[қк][ао]ролар|а[ҳх]оли|ма[ҳх]алладошлар|fuq[ao]rolar|aholi|ma[hx]alladoshlar)\s*[!,.:]?\s*[қк]айси\s+(?:дом|к[ўу]ча|уй|ма[ҳх]алла)ларда\s+(?:газ|свет|сув)\s+й[ўу][қк]\??$/iu;
 
 const BLESSING_POEM_RE =
   /(?:дугонажонлар|dugonajonlar|дуо\s+[қк]иламан|duo\s+qilaman|юртга\s+тинчлик\s+с[ўу]раб|отам,?\s*онамни.{0,30}жигарларим|жума\s+(?:айёмингиз|муборак)|juma\s+(?:ayyomingiz|muborak)|хайрли\s+тонг\s+азизларим|xayrli\s+tong\s+azizlarim)/iu;
+
+const SOCIAL_REEL_SHARE_RE = /(?:instagram\.com\/(?:reel|p)\/|tiktok\.com\/@|vm\.tiktok\.com\/)/i;
 
 const MULTI_PHONE_RE = /(?:\+998[\d\s\-()]{7,13}|\b9[0-9][\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}\b)/g;
 
@@ -498,7 +500,7 @@ const METAN_DRIVER_RE =
 const HOUSEHOLD_CONTEXT_RE =
   /(?:домда|уйда|хонадон|к[ўу]чада|газ\s*бал?лон|газбалон|uyimizda|domda|xonadon|ko'?chada|gaz\s*balon|gazbalon)/iu;
 const PLANNED_OUTAGE_NOTICE_RE =
-  /(?:та[ъ']?мирлаш\s+ишлари\s+муносабати|ta'?mirlash\s+ishlari\s+munosabati|профилактика\s+ишлари|ва[қк]тинча\s+т[ўу]хтатилади|vaqtincha\s+to'?xtatiladi|сувни\s+запас\s+[қк]илиб|suvni\s+zapas\s+qilib)/iu;
+  /(?:та[ъ']?мирлаш\s+ишлари\s+муносабати|ta'?mirlash\s+ishlari\s+munosabati|профилактика\s+ишлари|ва[қк]тинча\s+т[ўу]хтатилади|vaqtincha\s+to'?xtatiladi|сувни\s+запас\s+[қк]илиб|suvni\s+zapas\s+qilib|(?:хабарнома|xabarnoma)\s*[!:]{1,3}.{0,140}(?:соат|soat|та[ъ']?мирлаш|ta'?mirlash|т[ўу]хтатил|to'?xtatil|[ўу]чирил|o'?chiril))/iu;
 
 /**
  * QAT'IY E'LON, REPOST VA REKLAMA DETEKTORI.
@@ -543,6 +545,14 @@ export function detectBroadcastOrPromo(rawText: string): "e'lon-ogohlantirish" |
     (trimmed.match(MULTI_PHONE_RE)?.length ?? 0) >= 2
   ) {
     return "reklama-elon";
+  }
+  if (
+    SOCIAL_REEL_SHARE_RE.test(trimmed) &&
+    trimmed.length < 180 &&
+    !OWN_PROBLEM_VERB_RE.test(trimmed) &&
+    !CIVIC_EMERGENCY_HINT.test(trimmed)
+  ) {
+    return "e'lon-ogohlantirish";
   }
   if (
     BLESSING_POEM_RE.test(trimmed) &&
