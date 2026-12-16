@@ -15,7 +15,7 @@ import { ReportsSvodService } from "./reports-svod.service";
 import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
-import { DailyQuery, ReportQuery, SvodQuery } from "./dto/reports.dto";
+import { DailyQuery, MapQuery, ReportQuery, SvodQuery } from "./dto/reports.dto";
 
 @Controller("reports")
 export class ReportsController {
@@ -80,10 +80,16 @@ export class ReportsController {
     return this.reports.mahallaMap(toScope(user), query);
   }
 
-  /** Xarita uchun — koordinatali murojaatlar (qamrovga bo'ysunadi). */
+  /**
+   * Xarita nuqtalari (qamrovga bo'ysunadi).
+   *
+   * ⚠️ `MapQuery`, `ReportQuery` EMAS: `includeNoLocation` yoqilganda
+   * koordinatasiz murojaatlar ham qaytadi — o'z MFY si ichiga
+   * joylashtirilib, `isApproximate` bayrog'i bilan.
+   */
   @Get("map")
   @RequirePermissions("reports.view")
-  map(@CurrentUser() user: RequestUser, @Query() query: ReportQuery) {
+  map(@CurrentUser() user: RequestUser, @Query() query: MapQuery) {
     return this.reports.mapPoints(toScope(user), query);
   }
 

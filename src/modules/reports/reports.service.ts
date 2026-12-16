@@ -36,7 +36,72 @@ import {
   SignalStatus,
   type Prisma,
 } from "@prisma/client";
-import type { ReportQuery } from "./dto/reports.dto";
+import type { MapQuery, ReportQuery } from "./dto/reports.dto";
+
+/**
+ * XARITAGA QAYTADIGAN NUQTALAR SONI — HAR SO'ROVGA ALOHIDA.
+ *
+ * ⚠️ CHEGARA KERAK: Leaflet har nuqta uchun DOM elementi yasaydi va
+ * o'n minglab marker brauzerni muzlatib qo'yardi.
+ *
+ * ⚠️ IKKI SO'ROVGA ALOHIDA QO'LLANADI (aniq va taxminiy), ya'ni
+ * `includeNoLocation` yoqilganda jami ikki barobar bo'lishi mumkin.
+ * Umumiy chegara qo'yilsa, taxminiy nuqtalar aniqlarini SIQIB
+ * chiqarardi — holbuki aniq koordinata qimmatliroq.
+ */
+const MAP_POINT_LIMIT = 2000;
+
+/**
+ * MFY ICHIDA NUQTANI TARQATISH.
+ *
+ * ⚠️ NEGA UMUMAN TARQATILADI: koordinatasiz murojaatlarning
+ * hammasi MFY markaziga qo'yilsa, ular bir-birining USTIGA tushib,
+ * 40 ta murojaat bitta nuqta bo'lib ko'rinardi — issiqlik qatlami
+ * ham o'sha joyda bitta kuchsiz dog' berardi. Tarqatilganda esa
+ * ZICHLIK haqiqiy sonni ko'rsatadi.
+ *
+ * ⚠️ TARTIB RAQAMI BO'YICHA SPIRAL, TASODIF EMAS: tasodifiy siljish
+ * har so'rovda boshqa chiqib, nuqtalar sahifa yangilanganda
+ * SAKRARDI. Oltin burchak esa ularni bir tekis yoyadi va AYNI
+ * tartibda ayni joyga qo'yadi.
+ *
+ * ⚠️ MFY CHEGARASI HISOBGA OLINMAYDI — u bazada YO'Q (hamma MFY da
+ * `geoJson` bo'sh). Shuning uchun "ichida" degani amalda "markazi
+ * atrofida, ~400 m radiusda": MFY o'lchamiga yaqin, lekin qo'shni
+ * MFY ga o'tib ketmaydigan masofa.
+ */
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+/** Bir qadam ≈ 50 m (gradusda). */
+const SPREAD_STEP = 0.00045;
+/** Eng chekka nuqta ≈ 390 m — undan nari qo'shni MFY boshlanadi. */
+const SPREAD_MAX = 0.0035;
+
+const spreadAround = (
+  center: { lat: number; lng: number },
+  index: number,
+): { lat: number; lng: number } => {
+  if (index === 0) return center;
+
+  /**
+   * ⚠️ `sqrt` — DOIRANI BIR TEKIS TO'LDIRISH UCHUN: radius to'g'ri
+   * proporsional o'sса, nuqtalar markazda quyuqlashib, chetida
+   * siyraklashardi.
+   */
+  const radius = Math.min(SPREAD_MAX, SPREAD_STEP * Math.sqrt(index));
+  const angle = index * GOLDEN_ANGLE;
+
+  /**
+   * ⚠️ UZUNLIK GRADUSI KENGLIKKA BO'LINADI: Andijon kengligida
+   * (~40.8°) bir gradus uzunlik bir gradus kenglikdan ~24% qisqa va
+   * tuzatilmasa, "doira" cho'zilgan OVAL bo'lib chiqardi.
+   */
+  const latitudeScale = Math.cos((center.lat * Math.PI) / 180) || 1;
+
+  return {
+    lat: center.lat + radius * Math.sin(angle),
+    lng: center.lng + (radius * Math.cos(angle)) / latitudeScale,
+  };
+};
 
 const CLOSED: IssueStatus[] = [IssueStatus.resolved, IssueStatus.rejected];
 
@@ -519,30 +584,161 @@ export class ReportsService {
     });
   }
 
-  async mapPoints(scope: ScopeContext, query: ReportQuery) {
-    const rows = await this.prisma.issue.findMany({
-      where: {
-        ...this.baseWhere(scope, query),
-        lat: { not: null },
-        lng: { not: null },
-        ...(query.status ? { status: query.status } : {}),
-      },
+  /**
+   * XARITA NUQTALARI.
+   *
+   * ⚠️ IKKI XIL NUQTA, BITTA RO'YXAT: aniq koordinatali murojaatlar
+   * va (`includeNoLocation` bilan) koordinatasiz, O'Z MFY SI ICHIGA
+   * qo'yilganlar. Ikkinchisi `isApproximate: true` bayrog'i bilan
+   * keladi — panel ularni ajratib ko'rsatadi
+   * (`leaflet-map.tsx#dot`).
+   *
+   * ⚠️ NEGA BITTA RO'YXAT: panel ularni ham nuqta, ham ISSIQLIK
+   * sifatida chizadi va ikkalasi AYNI shaklda kerak. Alohida
+   * endpoint bo'lsa, issiqlik qatlami ikki manbani qo'shib, bir
+   * murojaatni IKKI MARTA sanash xavfi paydo bo'lardi (avval
+   * aynan shunday bo'lgan: `/map` nuqtalari ustiga
+   * `/mahalla-map` yig'indisi qo'shilardi).
+   */
+  async mapPoints(scope: ScopeContext, query: MapQuery) {
+    const base = {
+      ...this.baseWhere(scope, query),
+      ...(query.status ? { status: query.status } : {}),
+    };
+
+    const select = {
+      id: true,
+      publicNo: true,
+      title: true,
+      lat: true,
+      lng: true,
+      status: true,
+      source: true,
+      createdAt: true,
+      category: { select: { id: true, name: true, color: true, icon: true } },
+    } as const;
+
+    const located = await this.prisma.issue.findMany({
+      where: { ...base, lat: { not: null }, lng: { not: null } },
       orderBy: { createdAt: "desc" },
-      take: 2000,
-      select: {
-        id: true,
-        publicNo: true,
-        title: true,
-        lat: true,
-        lng: true,
-        status: true,
-        source: true,
-        createdAt: true,
-        category: { select: { id: true, name: true, color: true, icon: true } },
-      },
+      take: MAP_POINT_LIMIT,
+      select,
     });
 
-    return rows;
+    const exact = located.map((row) => ({ ...row, isApproximate: false }));
+
+    if (!query.includeNoLocation) return exact;
+
+    /**
+     * ⚠️ `mahallaId` MAJBURIY: MFY siz murojaatni xaritaga qo'yish
+     * uchun hech qanday tayanch yo'q — uni viloyat markaziga
+     * tashlash esa YOLG'ON bo'lardi (o'sha nuqtada hech nima
+     * bo'lmagan).
+     */
+    const loose = await this.prisma.issue.findMany({
+      where: {
+        ...base,
+        mahallaId: { not: null },
+        OR: [{ lat: null }, { lng: null }],
+      },
+      // ⚠️ `id` IKKINCHI MEZON: bir soniyada yaratilgan ikki
+      // murojaatning tartibi aks holda so'rovdan so'rovga
+      // o'zgarib, nuqtalar MFY ichida SAKRAB yurardi.
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      take: MAP_POINT_LIMIT,
+      select: { ...select, mahallaId: true },
+    });
+
+    if (loose.length === 0) return exact;
+
+    const centers = await this.mahallaCenters(
+      scope,
+      [...new Set(loose.map((row) => row.mahallaId!))],
+    );
+
+    /**
+     * ⚠️ MFY ICHIDA TARQATILADI: hammasi markazga qo'yilsa, 40 ta
+     * murojaat BITTA nuqta bo'lib ko'rinardi — xaritada ham,
+     * issiqlikda ham (bitta dog', og'irligi 1). Tartib raqami
+     * bo'yicha spiral ularni MFY atrofiga yoyadi va zichlik
+     * haqiqiy sonni ko'rsatadi.
+     */
+    const placedCount = new Map<string, number>();
+    const approximate: typeof exact = [];
+
+    for (const row of loose) {
+      const center = centers.get(row.mahallaId!);
+      // ⚠️ MARKAZI YECHILMAGAN MFY TASHLANADI, markazga emas:
+      // qayerga qo'yishni bilmaymiz va taxmin qilish xaritani
+      // aldab qo'yardi.
+      if (!center) continue;
+
+      const index = placedCount.get(row.mahallaId!) ?? 0;
+      placedCount.set(row.mahallaId!, index + 1);
+
+      const { mahallaId: _ignored, ...rest } = row;
+      const spread = spreadAround(center, index);
+
+      approximate.push({ ...rest, ...spread, isApproximate: true });
+    }
+
+    return [...exact, ...approximate];
+  }
+
+  /**
+   * MFY MARKAZLARI — `mahallaMap` DAGI AYNI ZAXIRA QOIDASI.
+   *
+   * ⚠️ AVVAL `Mahalla.lat`/`lng`, KEYIN O'SHA MFY DAGI
+   * KOORDINATALI MUROJAATLARNING O'RTACHASI. Ikkinchisi — chegara
+   * hali import qilinmaganda yagona tayanch (`mahallaMap` izohi).
+   *
+   * ⚠️ MFY DA BIROR KOORDINATALI MUROJAAT BO'LMASA, MARKAZ YO'Q va
+   * funksiya u MFY ni ro'yxatga umuman qo'shmaydi — chaqiruvchi
+   * o'shanda nuqtani tashlaydi.
+   */
+  private async mahallaCenters(
+    scope: ScopeContext,
+    mahallaIds: string[],
+  ): Promise<Map<string, { lat: number; lng: number }>> {
+    const centers = new Map<string, { lat: number; lng: number }>();
+    if (mahallaIds.length === 0) return centers;
+
+    const mahallas = await this.prisma.mahalla.findMany({
+      where: { id: { in: mahallaIds } },
+      select: { id: true, lat: true, lng: true },
+    });
+
+    const need: string[] = [];
+
+    for (const mahalla of mahallas) {
+      if (mahalla.lat !== null && mahalla.lng !== null) {
+        centers.set(mahalla.id, { lat: mahalla.lat, lng: mahalla.lng });
+      } else {
+        need.push(mahalla.id);
+      }
+    }
+
+    if (need.length > 0) {
+      const derived = await this.prisma.issue.groupBy({
+        by: ["mahallaId"],
+        where: {
+          categoryId: scope.viewCategoryId ?? undefined,
+          mahallaId: { in: need },
+          lat: { not: null },
+          lng: { not: null },
+        },
+        _avg: { lat: true, lng: true },
+      });
+
+      for (const row of derived) {
+        if (!row.mahallaId || row._avg.lat === null || row._avg.lng === null) {
+          continue;
+        }
+        centers.set(row.mahallaId, { lat: row._avg.lat, lng: row._avg.lng });
+      }
+    }
+
+    return centers;
   }
 
   // ───────────────────────────────────────────────────────────────
