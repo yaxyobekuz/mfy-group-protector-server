@@ -21,6 +21,25 @@
  * kirgan odamga guruhni rasmiy qilish yoki MFY biriktirish huquqini
  * berib qo'ymaslik kerak: `isOfficial` — KUZATUVGA ROZILIK va uni
  * tasodifan qo'yish aholining yozishmasini o'qib boshlash degani.
+ *
+ * ── BITTA ISTISNO: O'Z TUMANINING MFY REYESTRI ───────────────────────
+ *
+ * ⚠️ `territory.manage` BU RO'YXATDAGI YAGONA RUXSAT BO'LIB, UNING
+ * BIR QISMI RUXSATSIZ HAM ISHLAYDI: tumanga biriktirilgan
+ * admin/operator (`scopeKind: district` + `districtId`) o'z tumani
+ * MFY larini qo'shadi, tahrirlaydi va arxivlaydi — katak
+ * belgilanmagan bo'lsa ham. Qoida `scope.util.ts#canManageMahalla`
+ * da, qo'llanishi `territory.service.ts#assertCanManageMahalla` da.
+ *
+ * ⚠️ NEGA RUXSAT MASSIVIGA QO'SHILMADI: massiv tahrirlanadigan
+ * ma'lumot (`users.service.ts#resolvePermissions` so'ralgan ro'yxatni
+ * AYNAN yozadi), ya'ni kimdir katakni yechib, huquqni bexosdan olib
+ * qo'yishi mumkin edi. Tumanga biriktirilganlik esa xodimning TA'RIFI
+ * — shuning uchun huquq o'shanga bog'landi va "har doim" degani shu.
+ *
+ * ⚠️ ISTISNO FAQAT MFY YOZUVLARIGA: tumanning o'zini tahrirlash,
+ * chegara importi va `DELETE /territory/mahallas/:id` avvalgidek shu
+ * katakni talab qiladi.
  */
 
 /** Bitta ruxsat yozuvi — panelda shu matn ko'rinadi. */
@@ -108,7 +127,11 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     label: "Hudud",
     items: [
       { key: "territory.view", label: "Tuman va MFY ro'yxati" },
-      { key: "territory.manage", label: "Tuman va MFY qo'shish/tahrirlash" },
+      {
+        key: "territory.manage",
+        label: "Tuman va MFY qo'shish/tahrirlash",
+        hint: "Tumanga biriktirilgan admin va operator o'z tumanining MFY larini BU KATAKSIZ HAM tahrirlaydi — reyestrni o'sha xodim yuritadi. Katak qo'shimcha beradi: tumanning o'zini tahrirlash, chegara importi va MFY ni butunlay o'chirish.",
+      },
     ],
   },
   {

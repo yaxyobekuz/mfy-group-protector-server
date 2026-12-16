@@ -26,6 +26,7 @@ import type { Prisma } from "@prisma/client";
 
 import { PrismaService } from "../../prisma/prisma.service";
 import {
+  canManageMahalla,
   canTouchDistrict,
   districtScopeWhere,
   isProvinceWide,
@@ -500,6 +501,13 @@ export class TerritoryService {
   }
 
   async createMahalla(dto: CreateMahallaDto, scope: ScopeContext) {
+    // ⚠️ HUQUQ TEKSHIRUVI TUMANNI O'QISHDAN OLDIN: aks holda begona
+    // tuman id'si bilan so'rov yuborgan odam javobdan (404 yoki 400)
+    // o'sha tuman BORLIGINI bilib olardi. Tekshiruvga faqat
+    // `dto.districtId` kerak, ya'ni oldinga olish hech narsani
+    // buzmaydi.
+    this.assertCanManageMahalla(scope, dto.districtId, "Bu tuman");
+
     const district = await this.prisma.district.findUnique({
       where: { id: dto.districtId },
       select: { id: true, isArchived: true },
@@ -510,10 +518,6 @@ export class TerritoryService {
     // ko'rinmaydi, ya'ni yangi MFY jimgina ko'rinmas joyga tushardi.
     if (district.isArchived) {
       throw new BadRequestException("Arxivlangan tumanga MFY qo'shib bo'lmaydi");
-    }
-
-    if (!canTouchDistrict(scope, dto.districtId)) {
-      throw new BadRequestException("Bu tuman sizning qamrovingizda emas");
     }
 
     const mahalla = await this.prisma.mahalla.create({
@@ -536,17 +540,13 @@ export class TerritoryService {
     const existing = await this.prisma.mahalla.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException("MFY topilmadi");
 
-    if (!canTouchDistrict(scope, existing.districtId)) {
-      throw new BadRequestException("Bu MFY sizning qamrovingizda emas");
-    }
+    this.assertCanManageMahalla(scope, existing.districtId, "Bu MFY");
 
     // ⚠️ TUMANNI O'ZGARTIRISH — YANGI TUMAN HAM QAMROVDA bo'lishi
     // kerak. Aks holda tuman xodimi o'z MFY'sini boshqa tumanga
     // "jo'natib", uni o'z ko'rinishidan chiqarib tashlardi.
     if (dto.districtId && dto.districtId !== existing.districtId) {
-      if (!canTouchDistrict(scope, dto.districtId)) {
-        throw new BadRequestException("Yangi tuman sizning qamrovingizda emas");
-      }
+      this.assertCanManageMahalla(scope, dto.districtId, "Yangi tuman");
     }
 
     const mahalla = await this.prisma.mahalla.update({
@@ -577,9 +577,7 @@ export class TerritoryService {
     });
     if (!existing) throw new NotFoundException("MFY topilmadi");
 
-    if (!canTouchDistrict(scope, existing.districtId)) {
-      throw new BadRequestException("Bu MFY sizning qamrovingizda emas");
-    }
+    this.assertCanManageMahalla(scope, existing.districtId, "Bu MFY");
 
     // ⚠️ GURUHLAR AVTOMATIK UZILMAYDI: biriktirish qo'lda qilingan va
     // uni qo'lda yechish kerak. Avtomatik uzilsa, MFY qaytganda
@@ -641,6 +639,36 @@ export class TerritoryService {
         citizens: existing._count.citizens,
       },
     };
+  }
+
+  /**
+   * MFY YOZUVIGA TEGISH HUQUQI — YAGONA DARVOZA.
+   *
+   * ⚠️ HIMOYA SHU YERDA, KONTROLLERDA EMAS. MFY amallarida
+   * `@RequirePermissions("territory.manage")` ATAYLAB OLIB TASHLANGAN
+   * (`territory.controller.ts`): tumanga biriktirilgan admin/operator
+   * o'z tumani MFY larini RUXSAT KATAGIDAN QAT'I NAZAR tahrirlaydi
+   * (`scope.util.ts#canManageMahalla`). Dekorator qolsa, so'rov bu
+   * yergacha yetib bormay 403 bo'lardi.
+   *
+   * ⚠️ UCHALA AMAL HAM SHU METODNI CHAQIRADI (`createMahalla`,
+   * `updateMahalla`, `archiveMahalla`) va shart NUSXALANMAYDI: shartni
+   * uchta joyda qo'lda takrorlash bittasini yangilashda unutishga olib
+   * kelardi — va o'shanda bitta amal boshqalardan KENGROQ ochilib
+   * qolardi.
+   *
+   * ⚠️ `ForbiddenException` (403), `BadRequest` (400) EMAS: bu
+   * so'rovning SHAKLI emas, HUQUQI masalasi. Avval 400 qaytarardi va
+   * panelda u "ma'lumot noto'g'ri" bo'lib ko'rinardi.
+   */
+  private assertCanManageMahalla(
+    scope: ScopeContext,
+    districtId: string | null,
+    subject: string,
+  ): void {
+    if (canManageMahalla(scope, districtId)) return;
+
+    throw new ForbiddenException(`${subject} sizning qamrovingizda emas`);
   }
 
   /**

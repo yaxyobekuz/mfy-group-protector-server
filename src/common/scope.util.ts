@@ -205,6 +205,69 @@ export const canTouchDistrict = (
 };
 
 /**
+ * O'Z TUMANI MFY LARINI TAHRIRLAY OLADIMI.
+ *
+ * ⚠️ BU — "RUXSAT ≠ QAMROV" DOKTRINASIGA ATAYLAB QO'YILGAN ISTISNO va
+ * u `canTouchUnassigned` BILAN AYNI SABABGA TAYANADI: javob xodimning
+ * ISHIGA bog'liq. Tumanga biriktirilgan xodim o'sha tumanning MFY
+ * reyestrini yuritadigan odam — rais almashdi, telefon o'zgardi, yangi
+ * MFY ochildi. Bu ish uchun har safar viloyat darajasidagi xodimni
+ * kutish kerak bo'lsa, reyestr jimgina eskirardi va hududiy kesim
+ * (hisobotning tayanchi) buzilardi.
+ *
+ * ⚠️ `territory.manage` RUXSATI BU YERDA TALAB QILINMAYDI va aynan
+ * shundan "HAR DOIM" kelib chiqadi: ruxsat katagi `users.service.ts`
+ * dan olib qo'yilishi mumkin, tumanga biriktirilganlik esa
+ * (`scopeKind: district` + `districtId`) xodimning ta'rifi. Shuning
+ * uchun huquq ruxsat massiviga emas, QAMROVGA bog'landi.
+ *
+ * ⚠️ FAQAT MFY YOZUVLARI (`createMahalla`, `updateMahalla`,
+ * `archiveMahalla`). Tumanning O'ZINI tahrirlash, chegara importi va
+ * MFY ni butunlay o'chirish (`deleteMahalla`) BU ISTISNOGA KIRMAYDI:
+ * ular tumandan yuqori qaror va avvalgidek `territory.manage` talab
+ * qiladi.
+ *
+ * ⚠️ `viewer` KIRMAYDI: u hisobot uchun kiradigan odam va unga
+ * reyestrni o'zgartirish huquqini berib qo'yish "ko'rish" bilan
+ * "o'zgartirish"ni ataylab ajratgan qoidani (`permissions.ts`)
+ * buzardi.
+ */
+const OWN_DISTRICT_MAHALLA_ROLES: ReadonlySet<string> = new Set([
+  "admin",
+  "operator",
+]);
+
+export const isOwnDistrictMahallaManager = (scope: ScopeContext): boolean =>
+  scope.scopeKind === ScopeKind.district &&
+  Boolean(scope.districtId) &&
+  OWN_DISTRICT_MAHALLA_ROLES.has(scope.role);
+
+/**
+ * MFY YOZUVIGA TEGA OLADIMI — YAGONA JAVOB NUQTASI.
+ *
+ * ⚠️ IKKI YO'L, BITTA QAMROV TEKSHIRUVI: huquq yo `territory.manage`
+ * ruxsatidan, yo tumanga biriktirilganlikdan keladi — lekin
+ * `canTouchDistrict` IKKALASIGA HAM qo'llanadi. Ya'ni yangi istisno
+ * hududiy chegarani kengaytirmaydi: tuman xodimi baribir faqat O'Z
+ * tumanining MFY siga tegadi.
+ *
+ * ⚠️ KONTROLLERDA `@RequirePermissions` YO'Q (`territory.controller.ts`)
+ * — himoya SHU YERDA. Dekorator qoldirilsa, u service'gacha
+ * yetib bormay 403 qaytarardi va "har doim" talabi buzilardi.
+ */
+export const canManageMahalla = (
+  scope: ScopeContext,
+  districtId: string | null,
+): boolean => {
+  const hasExplicitGrant =
+    scope.role === "owner" || scope.permissions.includes("territory.manage");
+
+  if (!hasExplicitGrant && !isOwnDistrictMahallaManager(scope)) return false;
+
+  return canTouchDistrict(scope, districtId);
+};
+
+/**
  * BIRIKTIRILMAGAN CHATGA TEGA OLADIMI.
  *
  * ⚠️ JAVOB HUDUDGA EMAS, ISHGA BOG'LIQ. MFY biriktirilmagan guruh

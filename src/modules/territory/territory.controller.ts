@@ -132,14 +132,33 @@ export class TerritoryController {
     return this.territory.importMahallaGeo(dto, toScope(user));
   }
 
+  /**
+   * ── MFY YOZUVLARI: `territory.manage` TALAB QILINMAYDI ──────────
+   *
+   * ⚠️ UCHALA AMALDA (`POST /mahallas`, `PATCH /mahallas/:id`,
+   * `PATCH /mahallas/:id/archive`) `@RequirePermissions` ATAYLAB
+   * YO'Q. Sababi: tumanga biriktirilgan admin/operator o'z tumani
+   * MFY larini HAR DOIM tahrirlay olishi kerak — ruxsat katagi
+   * belgilangan-belgilanmaganidan qat'i nazar
+   * (`scope.util.ts#canManageMahalla`). Dekorator qoldirilsa, so'rov
+   * service'gacha yetib bormay 403 bo'lardi va "har doim" talabi
+   * ruxsat katagiga bog'liq bo'lib qolardi.
+   *
+   * ⚠️ ENDPOINT OCHIQ EMAS: `JwtAuthGuard` o'z o'rnida, huquq esa
+   * service'da — `assertCanManageMahalla` har uchala amalda
+   * chaqiriladi va u ham ruxsatni, ham hududni tekshiradi. Ya'ni
+   * tekshiruv ko'chdi, YO'QOLMADI.
+   *
+   * ⚠️ QOLGAN HUDUD AMALLARI O'ZGARMADI: tuman yaratish/tahrirlash,
+   * chegara importi va `DELETE /mahallas/:id` avvalgidek
+   * `territory.manage` talab qiladi.
+   */
   @Post("mahallas")
-  @RequirePermissions("territory.manage")
   createMahalla(@CurrentUser() user: RequestUser, @Body() dto: CreateMahallaDto) {
     return this.territory.createMahalla(dto, toScope(user));
   }
 
   @Patch("mahallas/:id")
-  @RequirePermissions("territory.manage")
   updateMahalla(
     @Param("id") id: string,
     @Body() dto: UpdateMahallaDto,
@@ -149,7 +168,6 @@ export class TerritoryController {
   }
 
   @Patch("mahallas/:id/archive")
-  @RequirePermissions("territory.manage")
   archiveMahalla(
     @Param("id") id: string,
     @Body() dto: ArchiveDto,
