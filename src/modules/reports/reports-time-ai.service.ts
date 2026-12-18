@@ -124,9 +124,11 @@ const toTashkentParts = (date: Date): { hour: number; weekday: number } => {
 
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 
-const calcDeltaPct = (curr: number, prev: number): number | null => {
-  if (prev <= 0) return curr > 0 ? 100 : 0;
-  return round1(((curr - prev) / prev) * 100);
+const calcDeltaPct = (curr: number, prev: number, minPrev = 10): number | null => {
+  if (prev < minPrev) return null;
+  const pct = round1(((curr - prev) / prev) * 100);
+  if (Math.abs(pct) > 500) return null;
+  return pct;
 };
 
 const best3HourWindow = (hourly: number[]): { start: number; count: number; label: string } => {
@@ -363,7 +365,7 @@ export class ReportsTimeAiService {
         color: cat.color ?? null,
         total: acc.total,
         prevTotal: acc.prevTotal,
-        deltaPct: calcDeltaPct(acc.total, acc.prevTotal),
+        deltaPct: calcDeltaPct(acc.total, acc.prevTotal, 10),
         sharePct: total > 0 ? round1((acc.total / total) * 100) : 0,
         hourly: acc.hourly,
         weekday: acc.weekday,
@@ -426,7 +428,7 @@ export class ReportsTimeAiService {
     const summary: TimeAnalysisResponse["summary"] = {
       total,
       prevTotal,
-      deltaPct: calcDeltaPct(total, prevTotal),
+      deltaPct: calcDeltaPct(total, prevTotal, 25),
       issuesCount,
       signalsCount,
       peakHour:
@@ -598,7 +600,7 @@ export class ReportsTimeAiService {
 
     const systemPrompt =
       "Sen Andijon viloyati E-Murojaat tizimi tahlilchisisiz. Berilgan aniq statistika asosida qaysi vaqtda va qaysi kunlarda qaysi yo'nalish bo'yicha murojaatlar ko'payayotganini lo'nda, aniq va amaliy tilda o'zbek tilida (lotin yozuvida) tushuntirib ber. " +
-      "HECH QACHON berilgan raqamlardan tashqari o'ylab topilgan fakt, MFY yoki foiz yozma. Har bir fikr qisqa, rahbar va tuman operatori darhol qaror qabul qila oladigan bo'lsin.";
+      "HECH QACHON berilgan raqamlardan tashqari o'ylab topilgan fakt, MFY yoki foiz yozma. Agar `ozgarishFoiz` null bo'lsa, oldingi davrga nisbatan foizli o'sishni hisoblama va yozma — buning o'rniga pik soatlar, kun qismlari, yetakchi yo'nalishlar va faol hududlarga e'tibor qarat. Har bir fikr qisqa, rahbar va tuman operatori darhol qaror qabul qila oladigan bo'lsin.";
 
     const completion = await ai.chat.completions.create({
       model: MODEL,
