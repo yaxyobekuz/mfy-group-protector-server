@@ -106,6 +106,7 @@ export class IssueReviewsController {
     void this.notify.notifyDistrictOperatorsApproval({
       districtId,
       kind: "transfer",
+      issueId: id,
       requesterUserId: user.id,
       directionName: info.label,
       itemLabel: info.publicNo,

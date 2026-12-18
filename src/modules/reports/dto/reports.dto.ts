@@ -13,15 +13,6 @@ import {
 } from "class-validator";
 import { IssueStatus } from "@prisma/client";
 
-/**
- * ⚠️ SO'ROV QATORIDA HAMMA NARSA SATR: "true"/"1" ni `boolean` ga
- * aylantirmasdan `@IsBoolean()` ni qo'yib bo'lmaydi.
- *
- * ⚠️ FAYL BOSHIDA TURADI: pastda e'lon qilinsa, `MapQuery` dagi
- * dekorator uni `undefined` holatda o'qirdi — sinf tanasidagi
- * dekoratorlar modul yuklanishida DARHOL bajariladi, `const` esa
- * o'z navbatini kutardi.
- */
 const toOptionalBool = ({ value }: { value: unknown }): boolean | undefined => {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value === "boolean") return value;
@@ -30,7 +21,6 @@ const toOptionalBool = ({ value }: { value: unknown }): boolean | undefined => {
   if (s === "false" || s === "0") return false;
   return value as boolean;
 };
-
 
 export class ReportQuery {
   /** ISO sana ("2026-01-01"). Berilmasa — butun tarix. */
@@ -45,29 +35,7 @@ export class ReportQuery {
   @IsOptional() @IsEnum(IssueStatus) status?: IssueStatus;
 }
 
-/**
- * XARITA NUQTALARI UCHUN SO'ROV.
- *
- * ⚠️ `ReportQuery` DAN ALOHIDA SINF, unga maydon qo'shilmadi:
- * `includeNoLocation` FAQAT xarita kesimiga tegishli. `ReportQuery`
- * ni o'nlab kesim ishlatadi (hisobot, svod, yordamchi) va u yerda bu
- * bayroq hech narsa anglatmasdi — lekin panel uni tasodifan yuborsa,
- * hech kim xato demasdi va bu "ishlaydi shekilli" degan yolg'on
- * taassurot berardi.
- */
 export class MapQuery extends ReportQuery {
-  /**
-   * KOORDINATASIZ MUROJAATLARNI HAM QO'SHISH.
-   *
-   * ⚠️ STANDART HOLDA `false` VA SHUNDAY QOLISHI KERAK: bunday
-   * murojaatning xaritadagi o'rni TAXMINIY — u o'z MFY si markaziga
-   * qo'yiladi (`reports.service.ts#mapPoints`). Standart holda
-   * yoqilsa, xarita aniq koordinata bilan taxminiy o'rinni
-   * ajratmasdan ko'rsatib, o'ziga ortiqcha ishonch berardi.
-   *
-   * ⚠️ `toOptionalBool` MAJBURIY: so'rov qatorida qiymat SATR
-   * bo'lib keladi ("true") va `@IsBoolean()` uni rad etardi.
-   */
   @IsOptional() @Transform(toOptionalBool) @IsBoolean() includeNoLocation?: boolean;
 }
 
@@ -106,4 +74,18 @@ export class SvodQuery {
   @IsOptional() @Transform(toOptionalBool) @IsBoolean() weightByVolume?: boolean;
   @IsOptional() @IsString() @MaxLength(64) categoryId?: string;
   @IsOptional() @Transform(toOptionalBool) @IsBoolean() includeTable?: boolean;
+}
+
+export type TimeAnalysisSource = "issues" | "signals" | "all";
+
+export class TimeAnalysisQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(7) @Max(90) days: number = 30;
+
+  @IsOptional()
+  @IsString()
+  source?: TimeAnalysisSource;
+
+  @IsOptional() @IsString() @MaxLength(64) districtId?: string;
+
+  @IsOptional() @Transform(toOptionalBool) @IsBoolean() refresh?: boolean;
 }

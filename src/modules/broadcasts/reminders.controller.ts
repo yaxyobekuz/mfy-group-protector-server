@@ -163,6 +163,7 @@ export class ReminderController {
     void this.notify.notifyDistrictOperatorsApproval({
       districtId,
       kind: "reminder",
+      broadcastId: item.id,
       requesterUserId: user.id,
       directionName: item.title,
       reason: dto.message.trim(),

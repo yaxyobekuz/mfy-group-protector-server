@@ -8,6 +8,7 @@ import { ReportsSvodService } from "./reports-svod.service";
 import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
+import { ReportsTimeAiService } from "./reports-time-ai.service";
 
 @Module({
   controllers: [ReportsController],
@@ -19,6 +20,7 @@ import { ReportsRatingsService } from "./reports-ratings.service";
     ReportsAxborotService,
     ReportsBreakdownService,
     ReportsRatingsService,
+    ReportsTimeAiService,
   ],
 })
 export class ReportsModule {}

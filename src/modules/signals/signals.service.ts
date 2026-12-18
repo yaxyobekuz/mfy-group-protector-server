@@ -541,7 +541,7 @@ export class SignalsService {
                 if(createdRow.alert){
                   const item=createdRow.alert;
                   void this.notify.notifyDistrictOperatorsApproval({kind:"recheck",districtId:item.mahalla?.districtId,
-                    requesterUserId:"",directionName:categoryName(catId),itemLabel:item.publicNo,reason:raw}).catch(()=>undefined);
+                    issueId:item.id,requesterUserId:"",directionName:categoryName(catId),itemLabel:item.publicNo,reason:raw}).catch(()=>undefined);
                 }
                 continue;
               }
@@ -1222,6 +1222,7 @@ export class SignalsService {
         .notifyDistrictOperatorsApproval({
           districtId: signal.group.mahalla?.districtId ?? scope.districtId,
           kind: "signal",
+          signalId: id,
           requesterUserId: scope.userId,
           directionName: signal.category?.name ?? null,
           reason,

@@ -1,6 +1,17 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { env } from "../../config/env.config";
 import { PrismaService } from "../../prisma/prisma.service";
+import {
+  buildSignalMessageLink,
+  renderIssueRejectApprovalCard,
+  renderRecheckApprovalCard,
+  renderReminderApprovalCard,
+  renderReplyApprovalCard,
+  renderSignalApprovalCard,
+  renderTransferApprovalCard,
+  type ApprovalKind,
+  type RenderedApprovalCard,
+} from "./approval-card.util";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const ADMIN_URL = "https://admin.e-murojaat.org";
@@ -389,10 +400,261 @@ export class IssueNotifyService {
     }
   }
 
+  async loadApprovalCard(kind: ApprovalKind, id: string): Promise<RenderedApprovalCard | null> {
+    if (!id) return null;
+
+    if (kind === "signal") {
+      const s = await this.prisma.groupSignal.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          chatId: true,
+          messageId: true,
+          status: true,
+          severity: true,
+          summary: true,
+          originalText: true,
+          senderName: true,
+          senderUsername: true,
+          senderPhone: true,
+          sentAt: true,
+          createdAt: true,
+          dismissRequestedAt: true,
+          dismissReason: true,
+          dismissedReason: true,
+          suggestedCategoryId: true,
+          category: { select: { name: true } },
+          suggestedCategory: { select: { name: true } },
+          dismissRequestedUser: { select: { firstName: true, lastName: true, username: true, phone: true } },
+          group: {
+            select: {
+              title: true,
+              username: true,
+              mahalla: { select: { name: true, district: { select: { name: true } } } },
+            },
+          },
+        },
+      });
+      if (!s || s.status !== "dismiss_pending") return null;
+      return renderSignalApprovalCard({
+        id: s.id,
+        severity: s.severity,
+        summary: s.summary,
+        originalText: s.originalText,
+        senderName: s.senderName,
+        senderUsername: s.senderUsername,
+        senderPhone: s.senderPhone,
+        sentAt: s.sentAt,
+        createdAt: s.createdAt,
+        dismissRequestedAt: s.dismissRequestedAt,
+        dismissReason: s.dismissReason ?? s.dismissedReason,
+        categoryName: s.category?.name ?? null,
+        suggestedCategoryId: s.suggestedCategoryId,
+        suggestedCategoryName: s.suggestedCategory?.name ?? null,
+        groupTitle: s.group.title,
+        messageLink: buildSignalMessageLink(s.chatId, s.group.username, s.messageId),
+        districtName: s.group.mahalla?.district?.name ?? null,
+        mahallaName: s.group.mahalla?.name ?? null,
+        requester: s.dismissRequestedUser,
+      });
+    }
+
+    if (kind === "reminder") {
+      const b = await this.prisma.broadcast.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          title: true,
+          text: true,
+          chatIds: true,
+          reviewState: true,
+          status: true,
+          createdAt: true,
+          district: { select: { name: true } },
+          author: { select: { firstName: true, lastName: true, username: true, phone: true } },
+        },
+      });
+      if (!b || b.reviewState !== "pending" || b.status !== "draft") return null;
+      const groups = b.chatIds.length
+        ? await this.prisma.telegramGroup.findMany({
+            where: { chatId: { in: b.chatIds } },
+            select: { title: true, mahalla: { select: { name: true } } },
+            orderBy: { title: "asc" },
+          })
+        : [];
+      return renderReminderApprovalCard({
+        id: b.id,
+        title: b.title,
+        text: b.text,
+        districtName: b.district?.name ?? null,
+        groupCount: b.chatIds.length,
+        groupTitles: groups.map((g) => g.mahalla?.name || g.title),
+        createdAt: b.createdAt,
+        author: b.author,
+      });
+    }
+
+    const issue = await this.prisma.issue.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        publicNo: true,
+        status: true,
+        title: true,
+        body: true,
+        address: true,
+        dueAt: true,
+        sourceMeta: true,
+        resolution: true,
+        groupReplySentAt: true,
+        replyDraft: true,
+        replyReviewReason: true,
+        replyRequester: true,
+        rejectPending: true,
+        rejectRequestReason: true,
+        rejectRequestedUser: { select: { firstName: true, lastName: true, username: true, phone: true } },
+        operatorTask: true,
+        operatorReason: true,
+        operatorRequester: true,
+        operatorTargetId: true,
+        category: { select: { name: true, orgName: true } },
+        mahalla: { select: { name: true, districtId: true, district: { select: { name: true } } } },
+        citizen: { select: { phone: true } },
+        assignee: { select: { firstName: true, lastName: true, username: true, phone: true } },
+        _count: { select: { attachments: true } },
+      },
+    });
+    if (!issue) return null;
+
+    const meta =
+      issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+        ? (issue.sourceMeta as Record<string, unknown>)
+        : null;
+    const originalText =
+      typeof meta?.originalText === "string" && meta.originalText.trim() ? meta.originalText.trim() : null;
+    const metaPhone =
+      typeof meta?.senderPhone === "string" && meta.senderPhone.trim() ? meta.senderPhone.trim() : null;
+    const phone = issue.citizen?.phone?.trim() || metaPhone;
+
+    if (kind === "reply") {
+      if (!issue.replyDraft || issue.status === "resolved" || issue.status === "rejected") return null;
+      const reqUser = issue.replyRequester
+        ? await this.prisma.user.findUnique({
+            where: { id: issue.replyRequester },
+            select: { firstName: true, lastName: true, username: true, phone: true },
+          })
+        : issue.assignee;
+      return renderReplyApprovalCard({
+        id: issue.id,
+        publicNo: issue.publicNo,
+        title: issue.title,
+        body: issue.body,
+        originalText,
+        categoryName: issue.category.name,
+        orgName: issue.category.orgName,
+        districtName: issue.mahalla?.district?.name ?? null,
+        mahallaName: issue.mahalla?.name ?? null,
+        dueAt: issue.dueAt,
+        replyDraft: issue.replyDraft,
+        replyReviewReason: issue.replyReviewReason,
+        requester: reqUser,
+        attachmentCount: issue._count.attachments,
+      });
+    }
+
+    if (kind === "issue") {
+      if (!issue.rejectPending || issue.status === "resolved" || issue.status === "rejected") return null;
+      return renderIssueRejectApprovalCard({
+        id: issue.id,
+        publicNo: issue.publicNo,
+        title: issue.title,
+        body: issue.body,
+        originalText,
+        categoryName: issue.category.name,
+        districtName: issue.mahalla?.district?.name ?? null,
+        mahallaName: issue.mahalla?.name ?? null,
+        address: issue.address,
+        phone,
+        dueAt: issue.dueAt,
+        rejectReason: issue.rejectRequestReason,
+        requester: issue.rejectRequestedUser,
+        attachmentCount: issue._count.attachments,
+      });
+    }
+
+    if (kind === "transfer") {
+      if (issue.operatorTask !== "transfer") return null;
+      const [targetCat, reqUser, targetRule] = await Promise.all([
+        issue.operatorTargetId
+          ? this.prisma.issueCategory.findUnique({
+              where: { id: issue.operatorTargetId },
+              select: { name: true },
+            })
+          : Promise.resolve(null),
+        issue.operatorRequester
+          ? this.prisma.user.findUnique({
+              where: { id: issue.operatorRequester },
+              select: { firstName: true, lastName: true, username: true, phone: true },
+            })
+          : Promise.resolve(null),
+        issue.operatorTargetId && issue.mahalla?.districtId
+          ? this.prisma.districtAssignee.findFirst({
+              where: {
+                districtId: issue.mahalla.districtId,
+                categoryId: issue.operatorTargetId,
+                isActive: true,
+              },
+              select: { user: { select: { firstName: true, lastName: true, phone: true } } },
+            })
+          : Promise.resolve(null),
+      ]);
+      const targetAssigneeName = targetRule?.user
+        ? [targetRule.user.firstName, targetRule.user.lastName].filter(Boolean).join(" ")
+        : null;
+      return renderTransferApprovalCard({
+        id: issue.id,
+        publicNo: issue.publicNo,
+        title: issue.title,
+        body: issue.body,
+        originalText,
+        fromCategoryName: issue.category.name,
+        toCategoryName: targetCat?.name ?? "Yangi yo‘nalish",
+        targetAssigneeName,
+        districtName: issue.mahalla?.district?.name ?? null,
+        mahallaName: issue.mahalla?.name ?? null,
+        reason: issue.operatorReason,
+        requester: reqUser,
+        attachmentCount: issue._count.attachments,
+      });
+    }
+
+    if (kind === "recheck") {
+      if (issue.operatorTask !== "recheck") return null;
+      const assigneeName = issue.assignee
+        ? [issue.assignee.firstName, issue.assignee.lastName].filter(Boolean).join(" ")
+        : null;
+      return renderRecheckApprovalCard({
+        id: issue.id,
+        publicNo: issue.publicNo,
+        categoryName: issue.category.name,
+        districtName: issue.mahalla?.district?.name ?? null,
+        mahallaName: issue.mahalla?.name ?? null,
+        assigneeName,
+        resolution: issue.resolution,
+        groupReplySentAt: issue.groupReplySentAt,
+        citizenComplaint: issue.operatorReason,
+      });
+    }
+
+    return null;
+  }
+
   async notifyDistrictOperatorsApproval(input: {
     districtId: string | null | undefined;
-    kind: "signal" | "issue" | "reply" | "reminder" | "transfer" | "recheck";
+    kind: ApprovalKind;
     issueId?: string;
+    signalId?: string;
+    broadcastId?: string;
     requesterUserId: string;
     directionName: string | null;
     reason: string;
@@ -401,11 +663,20 @@ export class IssueNotifyService {
     try {
       if (!input.districtId) return;
 
-      const [requester, operators] = await Promise.all([
-        this.prisma.user.findUnique({
-          where: { id: input.requesterUserId },
-          select: { firstName: true, lastName: true, username: true },
-        }),
+      const entityId =
+        input.kind === "signal"
+          ? input.signalId
+          : input.kind === "reminder"
+            ? input.broadcastId
+            : input.issueId;
+
+      const [requester, operators, richCard] = await Promise.all([
+        input.requesterUserId
+          ? this.prisma.user.findUnique({
+              where: { id: input.requesterUserId },
+              select: { firstName: true, lastName: true, username: true },
+            })
+          : Promise.resolve(null),
         this.prisma.user.findMany({
           where: {
             role: "operator",
@@ -417,33 +688,56 @@ export class IssueNotifyService {
           },
           select: { id: true, telegramId: true },
         }),
+        entityId ? this.loadApprovalCard(input.kind, entityId).catch(() => null) : Promise.resolve(null),
       ]);
 
       if (operators.length === 0) return;
 
+      if (richCard) {
+        for (const op of operators) {
+          if (!op.telegramId || (input.requesterUserId && op.id === input.requesterUserId)) continue;
+          await this.sendPayload(
+            {
+              chat_id: op.telegramId,
+              text: richCard.html,
+              parse_mode: "HTML",
+              link_preview_options: { is_disabled: true },
+              reply_markup: { inline_keyboard: richCard.buttons },
+            },
+            "Operator tasdiqlash xabari yuborilmadi",
+          );
+        }
+        return;
+      }
+
       const kindLabel =
-        input.kind==="transfer"?"Murojaatni boshqa yo‘nalishga o‘tkazish":
-        input.kind==="recheck"?"Fuqaro muammo davom etayotganini bildirdi":
-        input.kind === "reminder"
-          ? "Guruhga eslatma"
-          : input.kind === "reply"
-            ? "Guruhga javob"
-            : input.kind === "signal"
-              ? "Signal — Muammo emas"
-              : "Murojaat — Rad etish";
-      const requesterName = input.kind==="recheck"?"Fuqaro":
-        [requester?.firstName, requester?.lastName].filter(Boolean).join(" ") ||
-        requester?.username ||
-        "Xodim";
+        input.kind === "transfer"
+          ? "Murojaatni boshqa yo‘nalishga o‘tkazish"
+          : input.kind === "recheck"
+            ? "Fuqaro muammo davom etayotganini bildirdi"
+            : input.kind === "reminder"
+              ? "Guruhga eslatma"
+              : input.kind === "reply"
+                ? "Guruhga javob"
+                : input.kind === "signal"
+                  ? "Signal — Muammo emas"
+                  : "Murojaat — Rad etish";
+      const requesterName =
+        input.kind === "recheck"
+          ? "Fuqaro"
+          : [requester?.firstName, requester?.lastName].filter(Boolean).join(" ") ||
+            requester?.username ||
+            "Xodim";
       const link =
-        input.kind==="transfer"||input.kind==="recheck"?ADMIN_URL+"/approvals?tab=reviews":
-        input.kind === "reminder"
-          ? ADMIN_URL + "/approvals?tab=reminders"
-          : input.kind === "reply"
-            ? ADMIN_URL + "/issues/" + input.issueId
-            : input.kind === "issue"
-              ? `${ADMIN_URL}/approvals?tab=issues`
-              : `${ADMIN_URL}/approvals`;
+        input.kind === "transfer" || input.kind === "recheck"
+          ? ADMIN_URL + "/approvals?tab=reviews"
+          : input.kind === "reminder"
+            ? ADMIN_URL + "/approvals?tab=reminders"
+            : input.kind === "reply"
+              ? ADMIN_URL + "/issues/" + input.issueId
+              : input.kind === "issue"
+                ? `${ADMIN_URL}/approvals?tab=issues`
+                : `${ADMIN_URL}/approvals`;
 
       const lines = [
         "⏳ <b>Tasdiqlash kutilmoqda</b>",
@@ -465,7 +759,7 @@ export class IssueNotifyService {
 
       const text = lines.join("\n");
       for (const op of operators) {
-        if (!op.telegramId || op.id === input.requesterUserId) continue;
+        if (!op.telegramId || (input.requesterUserId && op.id === input.requesterUserId)) continue;
         await this.send(op.telegramId, text);
       }
     } catch (error) {

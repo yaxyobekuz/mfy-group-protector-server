@@ -1071,6 +1071,7 @@ export class IssuesService {
           .notifyDistrictOperatorsApproval({
             districtId: issue.mahalla?.districtId ?? scope.districtId,
             kind: "issue",
+            issueId: id,
             requesterUserId: scope.userId,
             directionName: issue.category?.name ?? null,
             reason: resolutionText,

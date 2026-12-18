@@ -5,6 +5,7 @@ import {
   Logger,
   UnauthorizedException,
 } from "@nestjs/common";
+import { IssueStatus, SignalStatus } from "@prisma/client";
 import * as argon2 from "argon2";
 import { PrismaService } from "../../prisma/prisma.service";
 
@@ -16,6 +17,7 @@ export interface BotStaffUser {
   role: string;
   scopeKind: string;
   districtName: string | null;
+  pendingApprovalsCount?: number;
   assignedCategories: Array<{
     id: string;
     name: string;
@@ -58,18 +60,61 @@ export class BotStaffService {
     }
   }
 
-  private formatStaffUser(user: {
+  private async countPendingApprovals(user: {
     id: string;
-    username: string;
-    firstName: string;
-    lastName: string;
     role: string;
     scopeKind: string;
-    district: { name: string } | null;
-    assignmentRules: Array<{
-      category: { id: string; name: string; orgName: string | null };
-    }>;
-  }): BotStaffUser {
+    districtId: string | null;
+    permissions: string[];
+  }): Promise<number | undefined> {
+    if (user.role !== "operator" || user.scopeKind !== "district" || !user.districtId) {
+      return undefined;
+    }
+    const closed: IssueStatus[] = [IssueStatus.resolved, IssueStatus.rejected];
+    const [signals, replies, issues, reviews, reminders] = await Promise.all([
+      this.prisma.groupSignal.count({
+        where: { status: SignalStatus.dismiss_pending, group: { mahalla: { districtId: user.districtId } } },
+      }),
+      this.prisma.issue.count({
+        where: { mahalla: { districtId: user.districtId }, replyDraft: { not: null }, status: { notIn: closed } },
+      }),
+      this.prisma.issue.count({
+        where: { mahalla: { districtId: user.districtId }, rejectPending: true, status: { notIn: closed } },
+      }),
+      user.permissions.includes("issues.assign")
+        ? this.prisma.issue.count({
+            where: { mahalla: { districtId: user.districtId }, operatorTask: { not: null } },
+          })
+        : Promise.resolve(0),
+      user.permissions.includes("broadcast.district_remind")
+        ? this.prisma.broadcast.count({
+            where: {
+              districtId: user.districtId,
+              status: "draft",
+              reviewState: "pending",
+              createdBy: { not: user.id },
+            },
+          })
+        : Promise.resolve(0),
+    ]);
+    return signals + replies + issues + reviews + reminders;
+  }
+
+  private formatStaffUser(
+    user: {
+      id: string;
+      username: string;
+      firstName: string;
+      lastName: string;
+      role: string;
+      scopeKind: string;
+      district: { name: string } | null;
+      assignmentRules: Array<{
+        category: { id: string; name: string; orgName: string | null };
+      }>;
+    },
+    pendingApprovalsCount?: number,
+  ): BotStaffUser {
     return {
       id: user.id,
       username: user.username,
@@ -78,6 +123,7 @@ export class BotStaffService {
       role: user.role,
       scopeKind: user.scopeKind,
       districtName: user.district?.name ?? null,
+      ...(pendingApprovalsCount !== undefined ? { pendingApprovalsCount } : {}),
       assignedCategories: user.assignmentRules.map((r) => ({
         id: r.category.id,
         name: r.category.name,
@@ -112,6 +158,8 @@ export class BotStaffService {
         lastName: true,
         role: true,
         scopeKind: true,
+        districtId: true,
+        permissions: true,
         isActive: true,
         isArchived: true,
         passwordHash: true,
@@ -153,7 +201,8 @@ export class BotStaffService {
       `[AUDIT] bot.staff_login userId=${user.id} username=${user.username} role=${user.role} telegramId=${tgId}`,
     );
 
-    return this.formatStaffUser(user);
+    const pendingApprovalsCount = await this.countPendingApprovals(user);
+    return this.formatStaffUser(user, pendingApprovalsCount);
   }
 
   async logout(telegramId: string): Promise<{ unlinked: boolean }> {
@@ -189,6 +238,8 @@ export class BotStaffService {
         lastName: true,
         role: true,
         scopeKind: true,
+        districtId: true,
+        permissions: true,
         district: { select: { name: true } },
         assignmentRules: {
           where: { category: { isActive: true } },
@@ -201,6 +252,7 @@ export class BotStaffService {
     });
 
     if (!user) return { linked: false };
-    return { linked: true, user: this.formatStaffUser(user) };
+    const pendingApprovalsCount = await this.countPendingApprovals(user);
+    return { linked: true, user: this.formatStaffUser(user, pendingApprovalsCount) };
   }
 }

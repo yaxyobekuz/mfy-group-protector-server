@@ -15,7 +15,8 @@ import { ReportsSvodService } from "./reports-svod.service";
 import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
-import { DailyQuery, MapQuery, ReportQuery, SvodQuery } from "./dto/reports.dto";
+import { ReportsTimeAiService } from "./reports-time-ai.service";
+import { DailyQuery, MapQuery, ReportQuery, SvodQuery, TimeAnalysisQuery } from "./dto/reports.dto";
 
 @Controller("reports")
 export class ReportsController {
@@ -27,7 +28,16 @@ export class ReportsController {
     private readonly axborotService: ReportsAxborotService,
     private readonly breakdownService: ReportsBreakdownService,
     private readonly ratingsService: ReportsRatingsService,
+    private readonly timeAiService: ReportsTimeAiService,
   ) {}
+
+  @Get("time-analysis")
+  timeAnalysis(@CurrentUser() user: RequestUser, @Query() query: TimeAnalysisQuery) {
+    if (!["owner", "admin", "operator"].includes(user.role)) {
+      throw new ForbiddenException("AI tahlil faqat tuman operatori va administratorlar uchun");
+    }
+    return this.timeAiService.analyze(toScope(user), query);
+  }
 
   @Get("ratings")
   ratings(@CurrentUser() user: RequestUser, @Query() query: ReportQuery) {
@@ -80,13 +90,7 @@ export class ReportsController {
     return this.reports.mahallaMap(toScope(user), query);
   }
 
-  /**
-   * Xarita nuqtalari (qamrovga bo'ysunadi).
-   *
-   * ⚠️ `MapQuery`, `ReportQuery` EMAS: `includeNoLocation` yoqilganda
-   * koordinatasiz murojaatlar ham qaytadi — o'z MFY si ichiga
-   * joylashtirilib, `isApproximate` bayrog'i bilan.
-   */
+  /** Xarita uchun — koordinatali murojaatlar (qamrovga bo'ysunadi). */
   @Get("map")
   @RequirePermissions("reports.view")
   map(@CurrentUser() user: RequestUser, @Query() query: MapQuery) {
