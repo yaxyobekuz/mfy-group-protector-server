@@ -786,7 +786,10 @@ export class SignalsService {
     >();
     if (!scope.viewCategoryId && groupKeys.length > 0) {
       const sibRows = await this.prisma.groupSignal.findMany({
-        where: { groupKey: { in: groupKeys } },
+        where: {
+          groupKey: { in: groupKeys },
+          OR: [{ status: { not: SignalStatus.dismissed } }, { issueId: { not: null } }],
+        },
         orderBy: { createdAt: "asc" },
         select: {
           id: true,
@@ -813,12 +816,23 @@ export class SignalsService {
       }
     }
 
-    const items = signals.map((signal) => ({
+    const items = signals.map((signal) => {
+      const rawSiblings = signal.groupKey
+        ? (siblingsByKey.get(signal.groupKey) ?? []).filter((x) => x.id !== signal.id)
+        : [];
+      // Hide redundant same-category rows without an issue from Birgalikda chips.
+      const seenSiblingCats = new Set<string>();
+      const siblings = rawSiblings.filter((x) => {
+        if (x.categoryId && x.categoryId === signal.categoryId && !x.issue) return false;
+        const dedupKey = x.issue ? `issue:${x.issue.id}` : `cat:${x.categoryId ?? x.id}`;
+        if (seenSiblingCats.has(dedupKey)) return false;
+        seenSiblingCats.add(dedupKey);
+        return true;
+      });
+      return {
       groupKey: signal.groupKey ?? null,
       isDuplicate: signal.isDuplicate,
-      siblings: signal.groupKey
-        ? (siblingsByKey.get(signal.groupKey) ?? []).filter((x) => x.id !== signal.id)
-        : [],
+      siblings,
       id: signal.id,
       kind: signal.kind,
       severity: signal.severity,
@@ -872,7 +886,8 @@ export class SignalsService {
             icon: signal.suggestedCategory.icon,
           }
         : null,
-    }));
+      };
+    });
 
     return paginate(items, total, query);
   }
@@ -996,7 +1011,7 @@ export class SignalsService {
       matchedCitizenId = citizen?.id ?? null;
     }
 
-    const ids = requested as string[];
+    const ids = Array.from(new Set(requested as string[]));
     const groupKey = signal.groupKey || signal.chatId + ":" + (signal.messageId ?? signal.id);
     const issues = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM group_signals WHERE group_key = ${groupKey} OR id = ${signal.id} ORDER BY id FOR UPDATE`;
@@ -1008,7 +1023,10 @@ export class SignalsService {
       if (!source || source.status !== "new" || source.categoryId !== signal.categoryId || source.issueId) {
         throw new ConflictException("Signal o‘zgargan. Sahifani yangilang");
       }
-      const others = related.filter((r) => r.id !== id);
+      // Dismissed siblings without a linked issue are closed and must not block attaching an active signal.
+      const others = related.filter(
+        (r) => r.id !== id && !(r.status === SignalStatus.dismissed && !r.issueId),
+      );
       const primary =
         signal.categoryId && ids.includes(signal.categoryId)
           ? signal.categoryId
@@ -1032,20 +1050,26 @@ export class SignalsService {
         throw new BadRequestException("Tanlangan yo‘nalishlardan birida ushbu hudud uchun faol mas’ul yo‘q");
       }
       const result = [];
+      const duplicateIdsToAbsorb: string[] = [];
       for (const categoryId of [primary, ...ids.filter((c) => c !== primary)]) {
-        const sibling = others.find((r) => r.categoryId === categoryId);
-        if (
-          sibling &&
-          (sibling.status !== "new" ||
-            sibling.issueId ||
-            sibling.chatId !== signal.chatId ||
-            categoryId === primary)
-        ) {
+        const sameCatSiblings = others.filter((r) => r.categoryId === categoryId);
+        const blockingSibling = sameCatSiblings.find(
+          (r) => r.status !== SignalStatus.new || r.issueId || r.chatId !== signal.chatId,
+        );
+        if (blockingSibling) {
           throw new ConflictException("Yo‘nalish allaqachon ko‘rib chiqilgan. Ro‘yxatni yangilang");
         }
         let targetId = id;
-        if (sibling) targetId = sibling.id;
-        else if (categoryId !== primary) {
+        if (categoryId === primary) {
+          for (const dup of sameCatSiblings) {
+            duplicateIdsToAbsorb.push(dup.id);
+          }
+        } else if (sameCatSiblings.length > 0) {
+          targetId = sameCatSiblings[0].id;
+          for (const dup of sameCatSiblings.slice(1)) {
+            duplicateIdsToAbsorb.push(dup.id);
+          }
+        } else {
           const copy = await tx.groupSignal.create({
             data: {
               chatId: signal.chatId,
@@ -1130,6 +1154,28 @@ export class SignalsService {
           throw new BadRequestException("Ijrochi hududga mos kelmadi");
         result.push({ ...created, signalId: targetId });
       }
+      if (duplicateIdsToAbsorb.length > 0) {
+        const now = new Date();
+        const mergeNote = "Takroriy signal asosiy murojaat bilan birlashtirildi";
+        await tx.groupSignal.updateMany({
+          where: {
+            id: { in: duplicateIdsToAbsorb },
+            status: SignalStatus.new,
+            issueId: null,
+          },
+          data: {
+            status: SignalStatus.dismissed,
+            dismissedBy: scope.userId,
+            dismissedAt: now,
+            dismissedReason: mergeNote,
+            dismissReason: mergeNote,
+            dismissReviewedBy: scope.userId,
+            dismissReviewedAt: now,
+            dismissReviewNote: null,
+            suggestedCategoryId: null,
+          },
+        });
+      }
       return result;
     });
     for (const issue of issues) {
@@ -1183,10 +1229,27 @@ export class SignalsService {
       }
       const suggestedCat = await this.prisma.issueCategory.findUnique({
         where: { id: rawSuggestedId },
-        select: { id: true, isActive: true },
+        select: { id: true, name: true, isActive: true },
       });
       if (!suggestedCat || !suggestedCat.isActive) {
         throw new BadRequestException("Tavsiya etilgan yo'nalish topilmadi yoki faol emas");
+      }
+      const gKey = signal.groupKey || (signal.messageId ? `${signal.chatId}:${signal.messageId}` : null);
+      if (gKey) {
+        const existingSibling = await this.prisma.groupSignal.findFirst({
+          where: {
+            groupKey: gKey,
+            categoryId: suggestedCat.id,
+            id: { not: signal.id },
+            status: { not: SignalStatus.dismissed },
+          },
+          select: { id: true },
+        });
+        if (existingSibling) {
+          throw new ConflictException(
+            `Ushbu xabar bo‘yicha «${suggestedCat.name}» yo‘nalishida allaqachon signal mavjud. «Muammo emas» orqali yoping yoki boshqa yo‘nalish tanlang`,
+          );
+        }
       }
       validSuggestedCategoryId = suggestedCat.id;
     }
@@ -1333,7 +1396,7 @@ export class SignalsService {
       throw new ConflictException("Signal allaqachon shu yo'nalishga tegishli");
     }
     const existing = await this.prisma.groupSignal.findFirst({
-      where: { groupKey, categoryId: category.id },
+      where: { groupKey, categoryId: category.id, status: { not: SignalStatus.dismissed } },
       select: { id: true },
     });
     if (existing) {
@@ -1355,7 +1418,11 @@ export class SignalsService {
       ) {
         throw new BadRequestException("Bu yo‘nalishga tumanda faol mas’ul biriktirilmagan");
       }
-      if (await tx.groupSignal.findFirst({ where: { groupKey, categoryId: category.id } })) {
+      if (
+        await tx.groupSignal.findFirst({
+          where: { groupKey, categoryId: category.id, status: { not: SignalStatus.dismissed } },
+        })
+      ) {
         throw new ConflictException("Bu yo‘nalishga avval yuborilgan");
       }
       if (!source.groupKey) {
@@ -1433,22 +1500,97 @@ export class SignalsService {
       throw new BadRequestException("Tanlangan yo'nalish topilmadi yoki faol emas");
     }
 
-    await this.prisma.groupSignal.update({
-      where: { id,status:signal.status,categoryId:signal.categoryId,dismissRequestedAt:signal.dismissRequestedAt },
-      data: {
-        status: SignalStatus.new,
-        categoryId: targetCategory.id,
-        utilityKind:null,
-        suggestedCategoryId: null,
-        dismissReason: null,
-        dismissedReason: null,
-        dismissRequestedBy: null,
-        dismissRequestedAt: null,
-        dismissReviewedBy: scope.userId,
-        dismissReviewedAt: new Date(),
-        dismissReviewNote: null,
-      },
+    const groupKey = signal.groupKey || (signal.messageId ? `${signal.chatId}:${signal.messageId}` : null);
+    const now = new Date();
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      if (groupKey) {
+        await tx.$queryRaw`SELECT id FROM group_signals WHERE group_key = ${groupKey} OR id = ${signal.id} ORDER BY id FOR UPDATE`;
+      }
+
+      const existingSibling = groupKey
+        ? await tx.groupSignal.findFirst({
+            where: {
+              OR: [
+                { groupKey },
+                ...(signal.messageId ? [{ chatId: signal.chatId, messageId: signal.messageId }] : []),
+              ],
+              categoryId: targetCategory.id,
+              id: { not: id },
+              status: { not: SignalStatus.dismissed },
+            },
+            select: { id: true, status: true },
+          })
+        : null;
+
+      if (existingSibling) {
+        const dupNote = `«${targetCategory.name}» yo‘nalishida ushbu xabar bo‘yicha signal allaqachon mavjud`;
+        const updated = await tx.groupSignal.updateMany({
+          where: {
+            id,
+            status: signal.status,
+            categoryId: signal.categoryId,
+            dismissRequestedAt: signal.dismissRequestedAt,
+          },
+          data: {
+            status: SignalStatus.dismissed,
+            dismissedBy: scope.userId,
+            dismissedAt: now,
+            dismissedReason: signal.dismissReason ?? signal.dismissedReason ?? dupNote,
+            dismissReason: signal.dismissReason ?? signal.dismissedReason ?? dupNote,
+            dismissReviewedBy: scope.userId,
+            dismissReviewedAt: now,
+            dismissReviewNote: dupNote,
+            suggestedCategoryId: null,
+          },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException("Signal holati o‘zgargan. Ro‘yxatni yangilang");
+        }
+        return { mergedDuplicate: true as const, existingId: existingSibling.id };
+      }
+
+      const updated = await tx.groupSignal.updateMany({
+        where: {
+          id,
+          status: signal.status,
+          categoryId: signal.categoryId,
+          dismissRequestedAt: signal.dismissRequestedAt,
+        },
+        data: {
+          status: SignalStatus.new,
+          categoryId: targetCategory.id,
+          utilityKind: null,
+          suggestedCategoryId: null,
+          dismissReason: null,
+          dismissedReason: null,
+          dismissRequestedBy: null,
+          dismissRequestedAt: null,
+          dismissReviewedBy: scope.userId,
+          dismissReviewedAt: now,
+          dismissReviewNote: null,
+        },
+      });
+      if (updated.count !== 1) {
+        throw new ConflictException("Signal holati o‘zgargan. Ro‘yxatni yangilang");
+      }
+      return { mergedDuplicate: false as const, existingId: null };
     });
+
+    if (outcome.mergedDuplicate) {
+      this.logger.log(
+        `[AUDIT] signal.reroute_deduplicated signalId=${id} existingId=${outcome.existingId} actor=${scope.userId} from=${signal.categoryId ?? "none"} target=${targetCategory.id}`,
+      );
+      if (groupKey) {
+        void this.issues.maybeSendCombinedGroupReply(groupKey).catch(() => undefined);
+      }
+      return {
+        id,
+        status: SignalStatus.dismissed,
+        categoryId: targetCategory.id,
+        categoryName: targetCategory.name,
+        mergedDuplicate: true,
+      };
+    }
 
     this.logger.log(
       `[AUDIT] signal.reroute_approved signalId=${id} actor=${scope.userId} from=${signal.categoryId ?? "none"} to=${targetCategory.id}`,
@@ -1459,6 +1601,7 @@ export class SignalsService {
       status: SignalStatus.new,
       categoryId: targetCategory.id,
       categoryName: targetCategory.name,
+      mergedDuplicate: false,
     };
   }
 

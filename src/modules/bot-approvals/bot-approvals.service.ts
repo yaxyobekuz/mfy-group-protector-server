@@ -395,7 +395,9 @@ export class BotApprovalsService {
           const res = await this.signals.approveReroute(input.id, {}, scope);
           return {
             ok: true,
-            statusLine: `🔀 Yo‘nalish o‘zgartirildi → ${res.categoryName} · ${fullName} · ${nowLabel}`,
+            statusLine: res.mergedDuplicate
+              ? `✅ Takroriy signal yopildi («${res.categoryName}» yo‘nalishida allaqachon mavjud) · ${fullName} · ${nowLabel}`
+              : `🔀 Yo‘nalish o‘zgartirildi → ${res.categoryName} · ${fullName} · ${nowLabel}`,
             actorName: fullName,
             decidedAt: nowLabel,
             panelUrl,

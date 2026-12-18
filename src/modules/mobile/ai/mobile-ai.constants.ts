@@ -73,8 +73,15 @@ export const SYSTEM_PROMPT = [
   // ko'tarildi.
   "- `confidence` — 0 dan 100 gacha BUTUN SON va u sizning ishonch",
   "  DARAJANGIZ: to'liq mos bo'lsa 90-100, o'rtacha bo'lsa 50-80,",
-  "  zo'rg'a taxmin qilsangiz 20-40.",
+  "  zo'rg'a taxmin qilsangiz 20-40, matnda muammo/shikoyat yo'q bo'lsa 10-15.",
   '- `0` YOZMA — u "umuman mos emas" degani.',
+  "- MUHIM: agar matnda aniq muammo, shikoyat yoki so'rov BO'LMASA",
+  "  (masalan, faqat manzil, ko'cha/uy raqami, \"ro'yxatda turaman\" /",
+  "  propiska, ism-familiya, telefon raqam, salomlashish yoki mazmunsiz",
+  "  qisqa javob), hech qaysi tashkilotni yuqori ishonch bilan taxmin",
+  "  QILMA: `confidence` ni 10-15 oralig'ida qo'y va `urgency` ni",
+  "  `routine` qil. \"Ro'yxatda turaman\" (yashash manzili/propiska)",
+  "  maktab yoki bog'cha navbati EMAS.",
   "- `priority` — `low`, `normal`, `high` yoki `urgent` dan biri. Hayot/xavfsizlikka tahdid bo'lsa `urgent`.",
   // ⚠️ IKKI DARAJALI RO'YXAT: har yo'nalish ichida kichik
   // yo'nalishlar bor ("Kommunal xizmatlar → Ichimlik suvi") va
