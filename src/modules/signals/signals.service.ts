@@ -34,7 +34,7 @@ import {
   type ScopeContext,
 } from "../../common/scope.util";
 import { paginate, type Paginated } from "../../common/dto/pagination.dto";
-import { IssueSource, Prisma, SignalSeverity, SignalStatus } from "@prisma/client";
+import { IssuePriority, IssueSource, Prisma, SignalSeverity, SignalStatus } from "@prisma/client";
 import { IssueNotifyService } from "../issues/issue-notify.service";
 import { IssuesService } from "../issues/issues.service";
 import { env } from "../../config/env.config";
@@ -548,6 +548,16 @@ export class SignalsService {
               existingCatSet.add(catKey);
               if (!primaryRow) primaryRow = createdRow;
               created += 1;
+
+              // Electricity outage signals (utilityKind === "power") become formal Issues immediately
+              // so Elektr executors receive them right away without waiting for manual conversion.
+              if (domain === "power") {
+                await this.autoAttachPowerSignal(createdRow.id).catch((err) => {
+                  this.logger.warn(
+                    `Avto-biriktirish bajarilmadi (signal=${createdRow.id}): ${(err as Error).message}`,
+                  );
+                });
+              }
             }
             const row = primaryRow;
             if (!row) continue;
@@ -1194,6 +1204,163 @@ export class SignalsService {
       publicNo: issues[0].publicNo,
       issues: issues.map(({ id, publicNo }) => ({ issueId: id, publicNo })),
     };
+  }
+
+  /**
+   * Automatically converts a newly detected electricity outage signal (`utilityKind === "power"`)
+   * into a formal `Issue` and assigns it via the district Elektr rule.
+   * Deduplication is already guaranteed upstream by `recordUtility` (1h window + active open issue lock).
+   */
+  async autoAttachPowerSignal(
+    signalId: string,
+  ): Promise<{ issueId: string; publicNo: string; assigneeId: string | null } | null> {
+    const signal = await this.prisma.groupSignal.findUnique({
+      where: { id: signalId },
+      include: {
+        group: {
+          select: {
+            chatId: true,
+            title: true,
+            username: true,
+            mahallaId: true,
+            mahalla: { select: { districtId: true } },
+          },
+        },
+      },
+    });
+    if (
+      !signal ||
+      signal.status !== SignalStatus.new ||
+      signal.issueId ||
+      signal.utilityKind !== "power" ||
+      !signal.categoryId ||
+      !signal.group.mahallaId
+    ) {
+      return null;
+    }
+
+    const link = this.buildMessageLink(signal.group, signal.messageId);
+    let matchedCitizenId: string | null = null;
+    if (signal.senderTgId) {
+      const citizen = await this.prisma.citizen.findUnique({
+        where: { telegramId: signal.senderTgId },
+        select: { id: true },
+      });
+      matchedCitizenId = citizen?.id ?? null;
+    }
+
+    const groupKey = signal.groupKey || signal.chatId + ":" + (signal.messageId ?? signal.id);
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM group_signals WHERE id = ${signalId} FOR UPDATE`;
+      const fresh = await tx.groupSignal.findUnique({
+        where: { id: signalId },
+        select: { id: true, status: true, issueId: true, categoryId: true, utilityKind: true },
+      });
+      if (
+        !fresh ||
+        fresh.status !== SignalStatus.new ||
+        fresh.issueId ||
+        fresh.utilityKind !== "power" ||
+        !fresh.categoryId
+      ) {
+        return null;
+      }
+
+      const iss = await this.issues.createFromSignal(tx, {
+        categoryId: fresh.categoryId,
+        mahallaId: signal.group.mahallaId,
+        citizenId: matchedCitizenId,
+        title: this.deriveTitle(signal.summary),
+        body: signal.summary,
+        priority: signal.severity === SignalSeverity.high ? IssuePriority.high : IssuePriority.normal,
+        authorId: null,
+        occurredAt: signal.sentAt ?? signal.createdAt,
+        signalGroupKey: groupKey,
+        sourceMeta: {
+          signalId: signal.id,
+          kind: signal.kind,
+          severity: signal.severity,
+          groupTitle: signal.group.title,
+          groupChatId: signal.group.chatId,
+          groupUsername: signal.group.username,
+          isPrivateGroup: !signal.group.username,
+          messageId: signal.messageId,
+          senderTgId: signal.senderTgId,
+          senderName: signal.senderName,
+          senderUsername: signal.senderUsername,
+          senderPhone: signal.senderPhone,
+          originalText: signal.originalText ?? signal.summary,
+          sentAt: signal.sentAt?.toISOString() ?? null,
+          messageLink: link,
+          model: signal.model,
+          autoAttached: true,
+          autoAttachReason: "power_outage",
+        },
+      });
+
+      const { count } = await tx.groupSignal.updateMany({
+        where: { id: signal.id, status: SignalStatus.new, issueId: null },
+        data: {
+          status: SignalStatus.attached,
+          groupKey,
+          issueId: iss.id,
+          attachedBy: null,
+          attachedAt: new Date(),
+          dismissedBy: null,
+          dismissedAt: null,
+          dismissedReason: null,
+          dismissReason: null,
+          dismissRequestedBy: null,
+          dismissRequestedAt: null,
+        },
+      });
+      if (count !== 1) return null;
+      return iss;
+    });
+
+    if (!created) return null;
+
+    this.logger.log(
+      `[AUTO_ATTACH] power_outage signal=${signal.id} -> issue=${created.publicNo} assignee=${created.assigneeId ?? "none"}`,
+    );
+    if (created.assigneeId) {
+      void this.notify.notifyStaffAssigned(created.id).catch(() => undefined);
+    }
+    return { issueId: created.id, publicNo: created.publicNo, assigneeId: created.assigneeId };
+  }
+
+  /** Converts all currently pending (`status = new`) electricity outage signals into formal Issues. */
+  async convertPendingPowerSignals(): Promise<{ converted: number; skipped: number; publicNos: string[] }> {
+    const pending = await this.prisma.groupSignal.findMany({
+      where: {
+        status: SignalStatus.new,
+        issueId: null,
+        utilityKind: "power",
+        categoryId: { not: null },
+        group: { mahallaId: { not: null } },
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+
+    let converted = 0;
+    let skipped = 0;
+    const publicNos: string[] = [];
+    for (const row of pending) {
+      try {
+        const res = await this.autoAttachPowerSignal(row.id);
+        if (res) {
+          converted += 1;
+          publicNos.push(res.publicNo);
+        } else {
+          skipped += 1;
+        }
+      } catch (err) {
+        skipped += 1;
+        this.logger.warn(`convertPendingPowerSignals xato (${row.id}): ${(err as Error).message}`);
+      }
+    }
+    return { converted, skipped, publicNos };
   }
 
   async dismiss(id: string, dto: DismissSignalDto, scope: ScopeContext) {

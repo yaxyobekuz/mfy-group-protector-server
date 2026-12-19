@@ -145,12 +145,16 @@ export class BotApprovalsService {
     const canReminders = !isAdmin && user.permissions.includes("broadcast.district_remind");
     const mahallaWhere = districtId ? { mahalla: { districtId } } : {};
 
+    const canSignals = user.role === "owner" || user.permissions.includes("signals.dismiss");
+    const canRejects = user.role === "owner" || user.permissions.includes("issues.resolve");
+    const groupMahallaWhere = districtId ? { group: { mahalla: { districtId } } } : {};
+
     const [signals, replies, issues, reviews, reminders] = await Promise.all([
-      !isAdmin && districtId
+      canSignals && (isAdmin || Boolean(districtId))
         ? this.prisma.groupSignal.count({
             where: {
               status: SignalStatus.dismiss_pending,
-              group: { mahalla: { districtId } },
+              ...groupMahallaWhere,
             },
           })
         : Promise.resolve(0),
@@ -163,10 +167,10 @@ export class BotApprovalsService {
             },
           })
         : Promise.resolve(0),
-      !isAdmin && districtId
+      canRejects && (isAdmin || Boolean(districtId))
         ? this.prisma.issue.count({
             where: {
-              mahalla: { districtId },
+              ...mahallaWhere,
               rejectPending: true,
               status: { notIn: CLOSED_ISSUE_STATUSES },
             },
@@ -218,16 +222,19 @@ export class BotApprovalsService {
         : "all";
     const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.floor(rawOffset!) : 0);
 
+    const canSignals = user.role === "owner" || user.permissions.includes("signals.dismiss");
+    const canRejects = user.role === "owner" || user.permissions.includes("issues.resolve");
     const canReviews = user.role === "owner" || user.permissions.includes("issues.assign");
     const canReminders = !isAdmin && user.permissions.includes("broadcast.district_remind");
     const mahallaWhere = districtId ? { mahalla: { districtId } } : {};
+    const groupMahallaWhere = districtId ? { group: { mahalla: { districtId } } } : {};
 
     type Ref = { kind: ApprovalKind; id: string; at: number };
     const refs: Ref[] = [];
 
-    if (!isAdmin && districtId && (tab === "all" || tab === "s")) {
+    if (canSignals && (isAdmin || Boolean(districtId)) && (tab === "all" || tab === "s")) {
       const rows = await this.prisma.groupSignal.findMany({
-        where: { status: SignalStatus.dismiss_pending, group: { mahalla: { districtId } } },
+        where: { status: SignalStatus.dismiss_pending, ...groupMahallaWhere },
         orderBy: { dismissRequestedAt: "asc" },
         take: 100,
         select: { id: true, dismissRequestedAt: true, createdAt: true },
@@ -253,10 +260,10 @@ export class BotApprovalsService {
       }
     }
 
-    if (!isAdmin && districtId && (tab === "all" || tab === "i")) {
+    if (canRejects && (isAdmin || Boolean(districtId)) && (tab === "all" || tab === "i")) {
       const rows = await this.prisma.issue.findMany({
         where: {
-          mahalla: { districtId },
+          ...mahallaWhere,
           rejectPending: true,
           status: { notIn: CLOSED_ISSUE_STATUSES },
         },

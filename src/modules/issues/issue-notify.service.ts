@@ -211,44 +211,84 @@ export class IssueNotifyService {
     senderName: string | null;
     organizationName: string;
     resolution: string;
+    originalMessage?: string | null;
     resolutionPhotos?: Array<{ kind: string; path: string; originalName?: string | null }>;
     botUsername?: string;
   }): Promise<boolean> {
     if (!env.botToken || !input.chatId) return false;
     const msgId = Number(input.replyToMessageId);
-    if (!Number.isFinite(msgId) || msgId <= 0) return false;
+    const hasValidReplyId = Number.isFinite(msgId) && msgId > 0;
 
     const botUser = (input.botUsername || "e_murojaat_bot").replace(/^@/, "");
-    const text = [
-      `<b>Hurmatli ${this.escapeHtml(input.senderName || "Fuqaro")}!</b>`,
-      `<b>Mas’ul tashkilot:</b> ${this.escapeHtml(input.organizationName || "Mas’ul tashkilot")}`,
-      "",
-      this.escapeHtml(input.resolution),
-      "",
-      `<blockquote>Rasmiy murojaat yuborish uchun botimizdan foydalaning: @${this.escapeHtml(botUser)}</blockquote>`,
-    ].join("\n");
+    const buildBody = (includeQuote: boolean) => {
+      const parts = [
+        `<b>Hurmatli ${this.escapeHtml(input.senderName || "Fuqaro")}!</b>`,
+        `<b>Mas’ul tashkilot:</b> ${this.escapeHtml(input.organizationName || "Mas’ul tashkilot")}`,
+      ];
+      if (includeQuote && input.originalMessage?.trim()) {
+        parts.push("", `<blockquote>${this.escapeHtml(truncateText(input.originalMessage, 220))}</blockquote>`);
+      }
+      parts.push(
+        "",
+        this.escapeHtml(input.resolution),
+        "",
+        `<blockquote>Rasmiy murojaat yuborish uchun botimizdan foydalaning: @${this.escapeHtml(botUser)}</blockquote>`,
+      );
+      return parts.join("\n");
+    };
 
     let sentMsgId: string | null = null;
-    const delivered = await this.sendPayload(
-      {
-        chat_id: input.chatId,
-        text,
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
-        reply_parameters: {
-          message_id: msgId,
-          allow_sending_without_reply: false,
+    let lastErrBody = "";
+    let delivered = false;
+
+    if (hasValidReplyId) {
+      delivered = await this.sendPayload(
+        {
+          chat_id: input.chatId,
+          text: buildBody(false),
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_parameters: {
+            message_id: msgId,
+            allow_sending_without_reply: false,
+          },
         },
-      },
-      "Guruh reply xabari yuborilmadi",
-      (id) => {
-        sentMsgId = id;
-      },
-    );
+        "Guruh reply xabari yuborilmadi",
+        (id) => {
+          sentMsgId = id;
+        },
+        (err) => {
+          lastErrBody = err;
+        },
+      );
+    }
+
+    // Smart fallback: if citizen deleted their original message in the group (or messageId missing),
+    // still deliver the official answer to the group quoting their appeal instead of dropping it silently!
+    if (
+      !delivered &&
+      (!hasValidReplyId ||
+        /message to be replied not found|reply message not found|message_id_invalid|replied message not found/i.test(
+          lastErrBody,
+        ))
+    ) {
+      delivered = await this.sendPayload(
+        {
+          chat_id: input.chatId,
+          text: buildBody(true),
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+        },
+        "Guruh fallback javobi yuborilmadi",
+        (id) => {
+          sentMsgId = id;
+        },
+      );
+    }
 
     if (delivered && input.resolutionPhotos && input.resolutionPhotos.length > 0) {
       await this.sendResolutionAttachments(input.chatId, input.resolutionPhotos, {
-        replyToMessageId: sentMsgId ?? msgId,
+        replyToMessageId: sentMsgId ?? (hasValidReplyId ? msgId : undefined),
         caption: `📎 <b>${this.escapeHtml(input.organizationName || "Mas’ul tashkilot")}</b> — tasdiqlovchi dalillar`,
       });
     }
@@ -260,6 +300,7 @@ export class IssueNotifyService {
     chatId: string;
     replyToMessageId: string | number;
     senderName: string | null;
+    originalMessage?: string | null;
     entries: Array<{
       organizationName: string;
       resolution: string;
@@ -269,7 +310,7 @@ export class IssueNotifyService {
   }): Promise<boolean> {
     if (!env.botToken || !input.chatId || input.entries.length === 0) return false;
     const msgId = Number(input.replyToMessageId);
-    if (!Number.isFinite(msgId) || msgId <= 0) return false;
+    const hasValidReplyId = Number.isFinite(msgId) && msgId > 0;
 
     if (input.entries.length === 1) {
       return this.sendSignalGroupResolution({
@@ -278,6 +319,7 @@ export class IssueNotifyService {
         senderName: input.senderName,
         organizationName: input.entries[0].organizationName,
         resolution: input.entries[0].resolution,
+        originalMessage: input.originalMessage,
         resolutionPhotos: input.entries[0].resolutionPhotos,
         botUsername: input.botUsername,
       });
@@ -287,47 +329,83 @@ export class IssueNotifyService {
     const greeting = `Hurmatli <b>${this.escapeHtml(input.senderName?.trim() || "Fuqaro")}</b>!`;
     const footer = `<blockquote>@${this.escapeHtml(botUser)}</blockquote>`;
 
-    const buildText = (maxPerEntry: number) => {
+    const buildText = (maxPerEntry: number, includeQuote: boolean) => {
       const blocks = input.entries.map((entry, idx) => {
         const resClean = truncateText(entry.resolution.trim(), maxPerEntry);
         return `<b>${idx + 1}. Mas'ul tashkilot:</b> ${this.escapeHtml(entry.organizationName)}\n${this.escapeHtml(resClean)}`;
       });
-      return [greeting, "", ...blocks.flatMap((b) => [b, ""]), footer].join("\n");
+      const quoteBlock =
+        includeQuote && input.originalMessage?.trim()
+          ? [`<blockquote>${this.escapeHtml(truncateText(input.originalMessage, 200))}</blockquote>`, ""]
+          : [];
+      return [greeting, "", ...quoteBlock, ...blocks.flatMap((b) => [b, ""]), footer].join("\n");
     };
 
-    let text = buildText(1800);
-    if (text.length > 3900) {
-      const overhead = greeting.length + footer.length + input.entries.length * 140 + 40;
-      const budget = Math.max(120, Math.floor((3900 - overhead) / input.entries.length));
-      text = buildText(budget);
-    }
-    if (text.length > 3900) {
-      text = buildText(Math.max(80, Math.floor(2400 / input.entries.length)));
-    }
+    const fitText = (includeQuote: boolean) => {
+      let text = buildText(1800, includeQuote);
+      if (text.length > 3900) {
+        const overhead = greeting.length + footer.length + input.entries.length * 140 + (includeQuote ? 260 : 40);
+        const budget = Math.max(120, Math.floor((3900 - overhead) / input.entries.length));
+        text = buildText(budget, includeQuote);
+      }
+      if (text.length > 3900) {
+        text = buildText(Math.max(80, Math.floor(2400 / input.entries.length)), includeQuote);
+      }
+      return text;
+    };
 
     let sentMsgId: string | null = null;
-    const delivered = await this.sendPayload(
-      {
-        chat_id: input.chatId,
-        text,
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
-        reply_parameters: {
-          message_id: msgId,
-          allow_sending_without_reply: false,
+    let lastErrBody = "";
+    let delivered = false;
+
+    if (hasValidReplyId) {
+      delivered = await this.sendPayload(
+        {
+          chat_id: input.chatId,
+          text: fitText(false),
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_parameters: {
+            message_id: msgId,
+            allow_sending_without_reply: false,
+          },
         },
-      },
-      "Guruh birlashgan reply xabari yuborilmadi",
-      (id) => {
-        sentMsgId = id;
-      },
-    );
+        "Guruh birlashgan reply xabari yuborilmadi",
+        (id) => {
+          sentMsgId = id;
+        },
+        (err) => {
+          lastErrBody = err;
+        },
+      );
+    }
+
+    if (
+      !delivered &&
+      (!hasValidReplyId ||
+        /message to be replied not found|reply message not found|message_id_invalid|replied message not found/i.test(
+          lastErrBody,
+        ))
+    ) {
+      delivered = await this.sendPayload(
+        {
+          chat_id: input.chatId,
+          text: fitText(true),
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+        },
+        "Guruh birlashgan fallback javobi yuborilmadi",
+        (id) => {
+          sentMsgId = id;
+        },
+      );
+    }
 
     if (delivered) {
       const allPhotos = input.entries.flatMap((e) => e.resolutionPhotos ?? []);
       if (allPhotos.length > 0) {
         await this.sendResolutionAttachments(input.chatId, allPhotos, {
-          replyToMessageId: sentMsgId ?? msgId,
+          replyToMessageId: sentMsgId ?? (hasValidReplyId ? msgId : undefined),
           caption: "📎 Mas’ul tashkilotlar taqdim etgan tasdiqlovchi dalillar",
         });
       }
@@ -1138,6 +1216,7 @@ export class IssueNotifyService {
     payload: Record<string, unknown>,
     errorLabel: string,
     posted?: (messageId: string) => void,
+    onErrorBody?: (body: string) => void,
   ): Promise<boolean> {
     if (!env.botToken) return false;
 
@@ -1170,6 +1249,7 @@ export class IssueNotifyService {
           continue;
         }
 
+        onErrorBody?.(body);
         this.logger.warn(`${errorLabel} (${response.status}): ${body}`);
         return false;
       } catch (error) {

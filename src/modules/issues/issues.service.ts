@@ -106,7 +106,7 @@ export class IssuesService {
       title: string;
       body: string;
       priority?: IssuePriority;
-      authorId: string;
+      authorId?: string | null;
       citizenId?: string | null;
       occurredAt?: Date | null;
       signalGroupKey?: string | null;
@@ -141,7 +141,7 @@ export class IssuesService {
         title: input.title,
         body: input.body,
         priority: input.priority,
-        authorId: input.authorId,
+        ...(input.authorId ? { authorId: input.authorId } : {}),
         ...(input.citizenId ? { citizenId: input.citizenId } : {}),
         ...(input.occurredAt ? { occurredAt: input.occurredAt } : {}),
         ...(input.signalGroupKey ? { signalGroupKey: input.signalGroupKey } : {}),
@@ -1614,6 +1614,7 @@ export class IssuesService {
       let waitingForSiblings = false;
       let pendingCount = 0;
       const gKey = issue.signalGroupKey;
+      const isPowerAuto = meta?.autoAttached === true && meta?.autoAttachReason === "power_outage";
       if (gKey) {
         const [sibIssues, openSigs] = await Promise.all([
           this.prisma.issue.findMany({
@@ -1624,7 +1625,10 @@ export class IssuesService {
             where: { groupKey: gKey, status: { in: [SignalStatus.new, SignalStatus.dismiss_pending] } },
           }),
         ]);
-        if (sibIssues.length > 1 || openSigs > 0) {
+        // Auto-attached electricity outage issues must NOT stall waiting on an unattached sibling signal
+        // from another category (e.g. if a citizen mentioned both power and gas in one message).
+        const shouldCoordinateSiblings = sibIssues.length > 1 || (!isPowerAuto && openSigs > 0);
+        if (shouldCoordinateSiblings) {
           const combinedRes = await this.maybeSendCombinedGroupReply(gKey, false);
           if (!combinedRes.sent && !combinedRes.alreadySent) {
             waitingForSiblings = true;
@@ -1637,6 +1641,7 @@ export class IssuesService {
             senderName,
             organizationName: orgLabel,
             resolution: resolutionText,
+            originalMessage,
             resolutionPhotos,
             botUsername: "e_murojaat_bot",
           });
@@ -1650,6 +1655,7 @@ export class IssuesService {
           senderName,
           organizationName: orgLabel,
           resolution: resolutionText,
+          originalMessage,
           resolutionPhotos,
           botUsername: "e_murojaat_bot",
         });
@@ -1797,6 +1803,10 @@ export class IssuesService {
         ? firstMeta.messageId
         : null;
     const senderName = typeof firstMeta?.senderName === "string" ? firstMeta.senderName : "Fuqaro";
+    const combinedOrigText =
+      typeof firstMeta?.originalText === "string" && firstMeta.originalText.trim()
+        ? firstMeta.originalText.trim()
+        : null;
 
     try {
       if (
@@ -1806,6 +1816,7 @@ export class IssuesService {
           chatId,
           replyToMessageId: msgId,
           senderName,
+          originalMessage: combinedOrigText,
           entries: resolvedSiblings.map((s) => ({
             organizationName: organizationLabel(s.category, s.mahalla?.district.name),
             resolution: s.resolution?.trim() || "Murojaat hal qilindi",
@@ -1869,12 +1880,17 @@ export class IssuesService {
       take: 5,
       select: { kind: true, path: true, originalName: true },
     });
+    const origMsg =
+      typeof meta?.originalText === "string" && meta.originalText.trim()
+        ? meta.originalText.trim()
+        : issue.body;
     const delivered = await this.notify.sendSignalGroupResolution({
       chatId: groupChatId,
       replyToMessageId: messageId,
       senderName,
       organizationName: organizationLabel(issue.category, issue.mahalla?.district.name),
       resolution: issue.resolution?.trim() || "Murojaat hal qilindi",
+      originalMessage: origMsg,
       resolutionPhotos,
       botUsername: "e_murojaat_bot",
     });
