@@ -100,3 +100,13 @@ export class ResolutionExportQuery {
   @IsOptional() @IsString() @MaxLength(20) status?: "resolved" | "rejected" | "closed";
   @IsOptional() @IsString() @MaxLength(20) citizenVerifyStatus?: "confirmed" | "disputed" | "pending";
 }
+
+export class MahallaAnalyticsQuery {
+  @IsOptional() @IsString() @MaxLength(40) from?: string;
+  @IsOptional() @IsString() @MaxLength(40) to?: string;
+  @IsOptional() @IsString() @MaxLength(64) districtId?: string;
+  @IsOptional() @IsString() @MaxLength(64) mahallaId?: string;
+  @IsOptional() @IsString() @MaxLength(64) categoryId?: string;
+  @IsOptional() @IsString() @MaxLength(20) source?: string;
+  @IsOptional() @IsString() @MaxLength(120) search?: string;
+}

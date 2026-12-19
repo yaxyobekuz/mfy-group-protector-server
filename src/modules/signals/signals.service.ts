@@ -1182,10 +1182,12 @@ export class SignalsService {
       this.logger.log(
         "[AUDIT] signal.attached " + issue.signalId + " issue=" + issue.id + " actor=" + scope.userId,
       );
+      void this.notify.clearApprovalBotMessages("signal", issue.signalId).catch(() => undefined);
       if (issue.assigneeId && issue.assigneeId !== scope.userId) {
         void this.notify.notifyStaffAssigned(issue.id, scope.userId).catch(() => undefined);
       }
     }
+    void this.notify.clearApprovalBotMessages("signal", id).catch(() => undefined);
     return {
       signalId: id,
       issueId: issues[0].id,
@@ -1313,6 +1315,7 @@ export class SignalsService {
     });
 
     this.logger.log(`[AUDIT] signal.dismissed signalId=${id} actor=${scope.userId} role=${scope.role}`);
+    void this.notify.clearApprovalBotMessages("signal", id).catch(() => undefined);
     const gKey = signal.groupKey || signal.chatId + ":" + signal.messageId;
     void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
     return { id, status: SignalStatus.dismissed };
@@ -1353,6 +1356,7 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.deleted signalId=${id} status=${signal.status} actor=${scope.userId} role=${scope.role}`,
     );
+    void this.notify.clearApprovalBotMessages("signal", id).catch(() => undefined);
 
     if (signal.groupKey || signal.messageId) {
       const gKey = signal.groupKey || signal.chatId + ":" + signal.messageId;
@@ -1580,6 +1584,7 @@ export class SignalsService {
       this.logger.log(
         `[AUDIT] signal.reroute_deduplicated signalId=${id} existingId=${outcome.existingId} actor=${scope.userId} from=${signal.categoryId ?? "none"} target=${targetCategory.id}`,
       );
+      void this.notify.clearApprovalBotMessages("signal", id).catch(() => undefined);
       if (groupKey) {
         void this.issues.maybeSendCombinedGroupReply(groupKey).catch(() => undefined);
       }
@@ -1595,6 +1600,7 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.reroute_approved signalId=${id} actor=${scope.userId} from=${signal.categoryId ?? "none"} to=${targetCategory.id}`,
     );
+    void this.notify.clearApprovalBotMessages("signal", id).catch(() => undefined);
 
     return {
       id,
@@ -1646,6 +1652,7 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.dismiss_approved signalId=${id} actor=${scope.userId} requestedBy=${signal.dismissRequestedBy ?? "none"}`,
     );
+    void this.notify.clearApprovalBotMessages("signal", id).catch(() => undefined);
     const gKey = signal.groupKey || signal.chatId + ":" + signal.messageId;
     void this.issues.maybeSendCombinedGroupReply(gKey).catch(() => undefined);
     return { id, status: SignalStatus.dismissed };
@@ -1691,6 +1698,7 @@ export class SignalsService {
     this.logger.log(
       `[AUDIT] signal.dismiss_returned signalId=${id} actor=${scope.userId} requestedBy=${signal.dismissRequestedBy ?? "none"}`,
     );
+    void this.notify.clearApprovalBotMessages("signal", id).catch(() => undefined);
 
     void this.notify
       .notifyStaffReturned({

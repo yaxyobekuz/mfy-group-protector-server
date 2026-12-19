@@ -44,9 +44,9 @@ import {
 import { paginate, type Paginated } from "../../common/dto/pagination.dto";
 import { POINTS } from "../../common/points";
 import {
+  IssuePriority,
   IssueSource,
   IssueStatus, SignalStatus,
-  IssuePriority,
   Prisma,
 } from "@prisma/client";
 import { AssignmentRulesService } from "./assignment-rules.service";
@@ -1163,18 +1163,19 @@ export class IssuesService {
                 typeof evidence === "string" ? evidence : "",
               ].join("\n"),
               resolutionText,
+              issue.category.name,
             );
 
       const polishedText = review.text || resolutionText;
 
-      // Smart proof enforcement, SHA-256 duplicate-proof check, and anti-rubber-stamp checks for non-admins.
+      // Smart proof enforcement, AI auto-return, SHA-256 duplicate-proof check, and admin escalation for non-admins.
       let holdReason: string | null = null;
       if (!isAdminOrOwner) {
         const existingResAttachments = issue.attachments.filter((a) => a.purpose === "resolution");
         const totalResProofs = existingResAttachments.length + resolutionAttachmentRefs.length;
 
-        const hasPriorDispute =
-          (await this.prisma.issueComment.count({
+        const [hasPriorDisputeCount, priorAiReturns] = await Promise.all([
+          this.prisma.issueComment.count({
             where: {
               issueId: id,
               OR: [
@@ -1182,7 +1183,15 @@ export class IssuesService {
                 { body: { contains: "Fuqaro muammo hal bo‘lmaganini bildirdi" } },
               ],
             },
-          })) > 0;
+          }),
+          this.prisma.issueComment.count({
+            where: {
+              issueId: id,
+              body: { startsWith: "🤖 AI javobni qaytardi:" },
+            },
+          }),
+        ]);
+        const hasPriorDispute = hasPriorDisputeCount > 0;
         const staticReq = this.evaluateStaticProofRequirement({
           priority: issue.priority,
           citizenVerifyStatus: issue.citizenVerifyStatus,
@@ -1202,6 +1211,52 @@ export class IssuesService {
         const proofRequired =
           staticReq.mode === "always" || (staticReq.mode === "smart" && proofReasons.length > 0);
 
+        // 1) AI auto-return for vague, incomplete, undated, or off-topic replies (first 2 attempts never clog admin queue!)
+        if (review.autoReturn) {
+          const baseGuidance =
+            review.returnGuidance ||
+            review.reason ||
+            "Javobda aniq sana, vaqt yoki bajarilgan ish tafsilotlari yetishmaydi.";
+          const fullGuidance =
+            proofRequired && totalResProofs === 0
+              ? `${baseGuidance} Shuningdek, tasdiqlovchi dalil (foto, video yoki PDF) yuklash majburiy.`
+              : baseGuidance;
+
+          if (priorAiReturns < 2) {
+            await this.prisma.issueComment.create({
+              data: {
+                issueId: id,
+                userId: scope.userId,
+                isPublic: false,
+                body: `🤖 AI javobni qaytardi: ${fullGuidance}\nYuborilgan javob: ${rawResolution}`,
+              },
+            });
+            this.logger.log(
+              `[AUDIT] issue.ai_auto_returned issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId} attempt=${priorAiReturns + 1}`,
+            );
+            void this.notify
+              .notifyStaffReturned({
+                requesterUserId: scope.userId,
+                kind: "reply",
+                label: issue.publicNo,
+                note: `🤖 AI avtomatik qaytardi: ${fullGuidance}`,
+                linkPath: "/issues/" + id,
+              })
+              .catch(() => undefined);
+            return {
+              id,
+              aiReturned: true,
+              status: issue.status,
+              reason: fullGuidance,
+              proofRequired: proofRequired && totalResProofs === 0,
+              proofReasons: proofRequired && totalResProofs === 0 ? proofReasons : undefined,
+            };
+          }
+          // 3rd failed attempt -> escalate to provincial admin for manual intervention
+          holdReason = `AI 2 marta qaytardi, lekin javob hanuz yetarli emas: ${baseGuidance}`;
+        }
+
+        // 2) Mandatory proof check (always enforced whenever proof is required!)
         if (proofRequired && totalResProofs === 0) {
           const cleanNoProof = dto.noProofReason?.trim() ?? "";
           if (cleanNoProof.length < 10) {
@@ -1211,10 +1266,12 @@ export class IssuesService {
               errors: { proof: proofReasons },
             });
           }
-          holdReason = `Dalilsiz yuborildi (admin tasdig‘i shart): ${cleanNoProof}`;
+          if (!holdReason) {
+            holdReason = `Dalilsiz yuborildi (admin tasdig‘i shart): ${cleanNoProof}`;
+          }
         }
 
-        // SHA-256 duplicate-proof check (prevents reusing an old photo/PDF across unrelated appeals).
+        // 3) SHA-256 duplicate-proof check (prevents reusing an old photo/PDF across unrelated appeals).
         if (!holdReason && resolutionAttachmentRefs.length > 0) {
           for (const ref of resolutionAttachmentRefs) {
             const dupPublicNo = await this.findDuplicateProof(id, ref.sha256);
@@ -1389,6 +1446,10 @@ export class IssuesService {
       this.logger.log(
         `[AUDIT] issue.rejected issueId=${id} publicNo=${updated.publicNo} actor=${scope.userId} role=${scope.role}`,
       );
+      void this.notify.clearApprovalBotMessages("issue", id).catch(() => undefined);
+    }
+    if (approving) {
+      void this.notify.clearApprovalBotMessages("reply", id).catch(() => undefined);
     }
 
     if (resolutionAttachmentRefs.length > 0) {
@@ -1719,6 +1780,7 @@ export class IssuesService {
         },
       },
     });
+    void this.notify.clearApprovalBotMessages("reply", id).catch(() => undefined);
     if (issue.replyRequester)
       void this.notify
         .notifyStaffReturned({
@@ -1791,6 +1853,7 @@ export class IssuesService {
     this.logger.log(
       `[AUDIT] issue.reject_approved issueId=${id} publicNo=${updated.publicNo} actor=${scope.userId} requestedBy=${issue.rejectRequestedBy ?? "none"}`,
     );
+    void this.notify.clearApprovalBotMessages("issue", id).catch(() => undefined);
 
     return updated;
   }
@@ -1833,6 +1896,7 @@ export class IssuesService {
     this.logger.log(
       `[AUDIT] issue.reject_returned issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId} requestedBy=${issue.rejectRequestedBy ?? "none"}`,
     );
+    void this.notify.clearApprovalBotMessages("issue", id).catch(() => undefined);
 
     void this.notify
       .notifyStaffReturned({

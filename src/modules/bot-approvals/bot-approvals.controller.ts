@@ -33,6 +33,29 @@ class BotApprovalDecideDto {
   @IsString()
   @MaxLength(1500)
   note?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  messageId?: string;
+}
+
+class BotApprovalTrackDto {
+  @IsString()
+  @Matches(/^\d{5,20}$/)
+  telegramId!: string;
+
+  @IsString()
+  @IsIn(["s", "p", "i", "t", "c", "r"])
+  code!: ApprovalCode;
+
+  @IsString()
+  @MaxLength(80)
+  id!: string;
+
+  @IsString()
+  @Matches(/^\d{1,20}$/)
+  messageId!: string;
 }
 
 class BotApprovalMediaDto {
@@ -77,6 +100,12 @@ export class BotApprovalsController {
   @HttpCode(HttpStatus.OK)
   decide(@Body() dto: BotApprovalDecideDto) {
     return this.approvals.decide(dto);
+  }
+
+  @Post("track")
+  @HttpCode(HttpStatus.OK)
+  track(@Body() dto: BotApprovalTrackDto) {
+    return this.approvals.trackMessage(dto.telegramId, dto.code, dto.id, dto.messageId);
   }
 
   @Post("media")

@@ -207,6 +207,7 @@ export class ReminderController {
       if (!change.count) throw new ConflictException("So‘rov ko‘rib chiqilgan");
       return item;
     });
+    void this.notify.clearApprovalBotMessages("reminder", id).catch(() => undefined);
     if (!dto.approve)
       void this.notify.notifyStaffReturned({
         requesterUserId: result.createdBy,

@@ -373,6 +373,13 @@ export class BotApprovalsService {
     }
   }
 
+  async trackMessage(telegramId: string, code: ApprovalCode, id: string, messageId: string) {
+    const kind = CODE_TO_KIND[code];
+    if (!kind || !id || !messageId) return { ok: false };
+    await this.notify.trackApprovalBotMessage(kind, id, telegramId, messageId);
+    return { ok: true };
+  }
+
   async decide(input: {
     telegramId: string;
     code: ApprovalCode;
@@ -380,10 +387,25 @@ export class BotApprovalsService {
     action: "approve" | "reroute" | "return";
     quickReasonIndex?: number;
     note?: string;
+    messageId?: string;
   }): Promise<BotApprovalDecisionResult> {
     const { user, scope, districtId, isAdmin, fullName } = await this.resolveOperator(input.telegramId);
     const kind = CODE_TO_KIND[input.code];
     if (!kind) throw new BadRequestException("Noto‘g‘ri so‘rov turi");
+
+    // Preserve the exact clicked bot card (bot will edit it in place), while clearing all other tracked copies.
+    if (input.messageId) {
+      await this.prisma.approvalBotMessage
+        .deleteMany({
+          where: {
+            kind,
+            itemId: input.id,
+            chatId: input.telegramId,
+            messageId: input.messageId,
+          },
+        })
+        .catch(() => undefined);
+    }
 
     const nowLabel = formatDateTimeUz(new Date());
     let resolvedNote = input.note?.trim() ?? "";
@@ -652,6 +674,7 @@ export class BotApprovalsService {
         if (result.notifyUserId) {
           void this.notify.notifyStaffAssigned(input.id, user.id).catch(() => undefined);
         }
+        void this.notify.clearApprovalBotMessages(kind, input.id).catch(() => undefined);
         if (!approve && result.requester) {
           void this.notify.notifyStaffReturned({
             kind: "transfer",
@@ -768,6 +791,7 @@ export class BotApprovalsService {
             linkPath: "/broadcasts",
           });
         }
+        void this.notify.clearApprovalBotMessages("reminder", input.id).catch(() => undefined);
 
         return {
           ok: true,

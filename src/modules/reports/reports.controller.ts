@@ -16,9 +16,11 @@ import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
 import { ReportsResolutionsService } from "./reports-resolutions.service";
+import { ReportsMahallaService } from "./reports-mahalla.service";
 import { ReportsTimeAiService } from "./reports-time-ai.service";
 import {
   DailyQuery,
+  MahallaAnalyticsQuery,
   MapQuery,
   ReportQuery,
   ResolutionExportQuery,
@@ -38,7 +40,17 @@ export class ReportsController {
     private readonly ratingsService: ReportsRatingsService,
     private readonly timeAiService: ReportsTimeAiService,
     private readonly resolutionsService: ReportsResolutionsService,
+    private readonly mahallaService: ReportsMahallaService,
   ) {}
+
+  @Get("mahalla-analytics")
+  mahallaAnalytics(
+    @CurrentUser() user: RequestUser,
+    @Query() query: MahallaAnalyticsQuery,
+  ) {
+    this.mahallaService.assertCanAccess(user);
+    return this.mahallaService.analyze(toScope(user), query);
+  }
 
   @Get("resolution-quality")
   resolutionQuality(
@@ -271,6 +283,17 @@ export class ReportsController {
   ): Promise<void> {
     this.resolutionsService.assertCanAccess(user);
     const { filename, file } = await this.resolutionsService.exportXlsx(toScope(user), query);
+    this.sendFile(response, filename, file);
+  }
+
+  @Get("export/mahalla-analytics")
+  async exportMahallaAnalytics(
+    @CurrentUser() user: RequestUser,
+    @Query() query: MahallaAnalyticsQuery,
+    @Res() response: Response,
+  ): Promise<void> {
+    this.mahallaService.assertCanAccess(user);
+    const { filename, file } = await this.mahallaService.exportXlsx(toScope(user), query);
     this.sendFile(response, filename, file);
   }
 

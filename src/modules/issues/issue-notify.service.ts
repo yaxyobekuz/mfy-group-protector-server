@@ -756,15 +756,19 @@ export class IssueNotifyService {
       if (richCard) {
         for (const adm of admins) {
           if (!adm.telegramId || (input.requesterUserId && adm.id === input.requesterUserId)) continue;
+          const chatId = adm.telegramId;
           await this.sendPayload(
             {
-              chat_id: adm.telegramId,
+              chat_id: chatId,
               text: richCard.html,
               parse_mode: "HTML",
               link_preview_options: { is_disabled: true },
               reply_markup: { inline_keyboard: richCard.buttons },
             },
             "Admin tasdiqlash xabari yuborilmadi",
+            (msgId) => {
+              void this.trackApprovalBotMessage(input.kind, input.issueId, chatId, msgId);
+            },
           );
         }
         return;
@@ -790,7 +794,10 @@ export class IssueNotifyService {
 
       for (const adm of admins) {
         if (!adm.telegramId || (input.requesterUserId && adm.id === input.requesterUserId)) continue;
-        await this.send(adm.telegramId, text);
+        const chatId = adm.telegramId;
+        await this.send(chatId, text, (msgId) => {
+          void this.trackApprovalBotMessage(input.kind, input.issueId, chatId, msgId);
+        });
       }
     } catch (error) {
       this.logger.warn(`notifyAdminsApproval xatosi: ${(error as Error).message}`);
@@ -844,15 +851,19 @@ export class IssueNotifyService {
       if (richCard) {
         for (const op of operators) {
           if (!op.telegramId || (input.requesterUserId && op.id === input.requesterUserId)) continue;
+          const chatId = op.telegramId;
           await this.sendPayload(
             {
-              chat_id: op.telegramId,
+              chat_id: chatId,
               text: richCard.html,
               parse_mode: "HTML",
               link_preview_options: { is_disabled: true },
               reply_markup: { inline_keyboard: richCard.buttons },
             },
             "Operator tasdiqlash xabari yuborilmadi",
+            (msgId) => {
+              if (entityId) void this.trackApprovalBotMessage(input.kind, entityId, chatId, msgId);
+            },
           );
         }
         return;
@@ -908,14 +919,96 @@ export class IssueNotifyService {
       const text = lines.join("\n");
       for (const op of operators) {
         if (!op.telegramId || (input.requesterUserId && op.id === input.requesterUserId)) continue;
-        await this.send(op.telegramId, text);
+        const chatId = op.telegramId;
+        await this.send(chatId, text, (msgId) => {
+          if (entityId) void this.trackApprovalBotMessage(input.kind, entityId, chatId, msgId);
+        });
       }
     } catch (error) {
       this.logger.warn(`notifyDistrictOperatorsApproval xatosi: ${(error as Error).message}`);
     }
   }
 
-  private async send(chatId: string, text: string): Promise<void> {
+  async trackApprovalBotMessage(
+    kind: ApprovalKind,
+    itemId: string,
+    chatId: string,
+    messageId: string,
+  ): Promise<void> {
+    if (!itemId || !chatId || !messageId) return;
+    await this.prisma.approvalBotMessage
+      .upsert({
+        where: {
+          kind_itemId_chatId_messageId: { kind, itemId, chatId, messageId },
+        },
+        create: { kind, itemId, chatId, messageId },
+        update: {},
+      })
+      .catch(() => undefined);
+  }
+
+  async clearApprovalBotMessages(
+    kind: ApprovalKind,
+    itemId: string,
+    opts?: { excludeChatId?: string; excludeMessageId?: string },
+  ): Promise<void> {
+    if (!itemId) return;
+    try {
+      const rows = await this.prisma.approvalBotMessage.findMany({
+        where: { kind, itemId },
+        select: { id: true, chatId: true, messageId: true },
+      });
+      if (rows.length === 0) return;
+
+      await this.prisma.approvalBotMessage.deleteMany({ where: { kind, itemId } });
+      if (!env.botToken) return;
+
+      for (const row of rows) {
+        if (
+          opts?.excludeChatId &&
+          opts?.excludeMessageId &&
+          row.chatId === opts.excludeChatId &&
+          row.messageId === opts.excludeMessageId
+        ) {
+          continue;
+        }
+        const msgIdNum = Number(row.messageId);
+        if (!Number.isFinite(msgIdNum) || msgIdNum <= 0) continue;
+
+        const delRes = await fetch(`${TELEGRAM_API}/bot${env.botToken}/deleteMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_id: row.chatId, message_id: msgIdNum }),
+          signal: AbortSignal.timeout(8_000),
+        }).catch(() => null);
+
+        if (delRes?.ok) continue;
+        const delText = delRes ? await delRes.text().catch(() => "") : "";
+        if (/message to delete not found|message_id_invalid/i.test(delText)) continue;
+
+        // Fallback if message is older than 48h and Telegram disallows deletion: clear buttons & mark handled.
+        await fetch(`${TELEGRAM_API}/bot${env.botToken}/editMessageText`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: row.chatId,
+            message_id: msgIdNum,
+            text: "✅ Ushbu tasdiqlash so‘rovi panelda ko‘rib chiqildi.",
+            reply_markup: { inline_keyboard: [] },
+          }),
+          signal: AbortSignal.timeout(8_000),
+        }).catch(() => undefined);
+      }
+    } catch (error) {
+      this.logger.warn(`clearApprovalBotMessages xatosi (${kind}/${itemId}): ${(error as Error).message}`);
+    }
+  }
+
+  private async send(
+    chatId: string,
+    text: string,
+    posted?: (messageId: string) => void,
+  ): Promise<void> {
     await this.sendPayload(
       {
         chat_id: chatId,
@@ -924,6 +1017,7 @@ export class IssueNotifyService {
         link_preview_options: { is_disabled: true },
       },
       "Telegram xabari yuborilmadi",
+      posted,
     );
   }
 

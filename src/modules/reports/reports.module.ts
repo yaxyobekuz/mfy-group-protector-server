@@ -9,6 +9,7 @@ import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
 import { ReportsResolutionsService } from "./reports-resolutions.service";
+import { ReportsMahallaService } from "./reports-mahalla.service";
 import { ReportsTimeAiService } from "./reports-time-ai.service";
 
 @Module({
@@ -22,6 +23,7 @@ import { ReportsTimeAiService } from "./reports-time-ai.service";
     ReportsBreakdownService,
     ReportsRatingsService,
     ReportsResolutionsService,
+    ReportsMahallaService,
     ReportsTimeAiService,
   ],
 })

@@ -1,7 +1,12 @@
 import OpenAI from "openai";
 import { env } from "../../config/env.config";
 import { MODEL } from "../signals/ai/signal-ai.constants";
-import { heuristicProofNeeded, isRubberStampReply, type ReplyReviewResult } from "./group-reply";
+import {
+  buildCategoryReturnGuidance,
+  heuristicProofNeeded,
+  isRubberStampReply,
+  type ReplyReviewResult,
+} from "./group-reply";
 import {
   detectReplyScript,
   hasSensitivePattern,
@@ -17,27 +22,49 @@ const PROMPT = [
   "1) TEXT — mas’ulning javobini BARCHA imlo, tinish belgisi, harf, grammatika va uslub xatolaridan tozalab, aniq, ravon va xushmuomala rasmiy ko‘rinishga keltir.",
   "MUHIM: Asl ma’no, ism, sana, raqam, inkor, taxmin, manzil, bajarilgan ish va reja o‘rtasidagi farqni AYNAN SAQLA.",
   "Hech qachon yangi javob to‘qima, yangi va’da/sabab/muddat/tashkilot/natija yoki salomlashuv qo‘shma. «Ko‘rib chiqiladi»ni «hal qilindi»ga aylantirma.",
-  "2) SAFE — tahrirdan OLDINGI asl javob aniq va yetarli bo‘lsa true. Juda qisqa, umumiy shablon («Qabul qilindi», «Hal qilindi», «Bajarildi», «Nosozlik bartaraf etildi», «Ko‘rib chiqiladi»), mavzuga aloqasiz, qarama-qarshi, haqoratli, shaxsiy aloqa ma’lumotli yoki murojaatning muhim qismiga javob bermasa safe = false va reason ga qisqa o‘zbekcha sabab yoz.",
-  "3) PROOF_NEEDED — murojaat va javobda joyida bajarilgan jismoniy ish, ta’mirlash, tozalash, chiqindi olib chiqish, avariya bartarafi, kommunikatsiya ulanishi yoki rasmiy hujjat/dalolatnoma/xat/yordam natijasi bo‘lsa true (va proofReason ga qisqa o‘zbekcha sabab yoz). Faqat umumiy tushuntirish, telefon maslahati yoki umumiy cheklov grafigi bo‘lsa false.",
+  "2) SAFE — tahrirdan OLDINGI asl javob aniq va yetarli bo‘lsa true (aniq bajarilgan ish natijasi YOKI aniq kun/sana va soat ko‘rsatilgan reja/grafik).",
+  "Quyidagilarda safe = false va returnGuidance ga ijrochiga 1–2 jumlada AYNAN NIMA YETISHMAYOTGANINI yoz:",
+  "  • Umumiy shablonlar («Qabul qilindi», «Hal qilindi», «Bajarildi», «Nosozlik bartaraf etildi», «Ko‘rib chiqiladi», «Murojaatingiz uchun rahmat», «Mutaxassisga yetkazildi»).",
+  "  • Toza hudud / chiqindi bo‘yicha aniq kun, sana va taxminiy soat ko‘rsatilmagan javoblar («texnika boradi», «grafik bo‘yicha»).",
+  "  • Elektr / Gaz / Suv bo‘yicha aniq tiklanish soati/sanasi ko‘rsatilmagan uzilish/cheklov javoblari («cheklov uchun o‘chdi», «bosim past», «ta’mirlanmoqda»).",
+  "  • Murojaatning asosiy savoliga javob bermaydigan, mavzuga aloqasiz, juda qisqa yoki faqat telefon raqamidan iborat javoblar.",
+  "3) PROOF_NEEDED — murojaat va javobda joyida bajarilgan jismoniy ish, ta’mirlash, tozalash, chiqindi olib chiqish, avariya bartarafi, kommunikatsiya ulanishi yoki rasmiy hujjat/dalolatnoma/xat/yordam natijasi bo‘lsa true (va proofReason ga qisqa o‘zbekcha sabab yoz). Faqat umumiy tushuntirish, telefon maslahati yoki aniq vaqtli cheklov grafigi bo‘lsa false.",
 ].join("\n");
 
-export async function reviewReply(body: string, answer: string): Promise<ReplyReviewResult> {
+export async function reviewReply(
+  body: string,
+  answer: string,
+  categoryName = "",
+): Promise<ReplyReviewResult> {
   const raw = answer.trim();
   const script = detectReplyScript(raw);
   const hint = heuristicProofNeeded(raw);
-  const hold = (reason: string, text = raw, polished = false): ReplyReviewResult => ({
+  const holdForAdmin = (reason: string, text = raw, polished = false): ReplyReviewResult => ({
     text,
     reason,
+    autoReturn: false,
+    returnGuidance: null,
+    proofNeeded: hint.needed,
+    proofReason: hint.reason,
+    polished,
+  });
+  const autoReturnBack = (guidance: string, text = raw, polished = false): ReplyReviewResult => ({
+    text,
+    reason: guidance,
+    autoReturn: true,
+    returnGuidance: guidance,
     proofNeeded: hint.needed,
     proofReason: hint.reason,
     polished,
   });
 
   const short = raw.length < 35 || raw.split(/\s+/).length < 5;
-  if (hasSensitivePattern(raw)) return hold("Shaxsiy ma’lumot yoki shubhali matn");
+  if (hasSensitivePattern(raw)) return holdForAdmin("Shaxsiy ma’lumot yoki shubhali matn");
   const stampReason = isRubberStampReply(raw);
-  if (stampReason) return hold(stampReason);
-  if (!env.aiApiKey) return hold("Avtomatik tekshiruv mavjud emas", normalizeSpacingAndScriptTokens(raw, script));
+  if (stampReason) return autoReturnBack(buildCategoryReturnGuidance(categoryName, stampReason));
+  if (!env.aiApiKey) {
+    return holdForAdmin("Avtomatik tekshiruv mavjud emas", normalizeSpacingAndScriptTokens(raw, script));
+  }
 
   try {
     const ai = new OpenAI({
@@ -57,9 +84,12 @@ export async function reviewReply(body: string, answer: string): Promise<ReplyRe
             PROMPT +
             "\n\n" +
             scriptInstruction(script) +
-            "\nJSON: text — tahrirlangan matn, safe — aniq va yetarli javob, reason — tekshiruv sababi, proofNeeded — dalil kerakmi, proofReason — dalil sababi.",
+            "\nJSON: text — tahrirlangan matn, safe — aniq va yetarli javob, returnGuidance — yetishmayotgan aniq vaqt/sana/tafsilot bo‘yicha ijrochiga ko‘rsatma, proofNeeded — dalil kerakmi, proofReason — dalil sababi.",
         },
-        { role: "user", content: JSON.stringify({ murojaat: body.slice(0, 2500), javob: raw }) },
+        {
+          role: "user",
+          content: JSON.stringify({ yonalish: categoryName, murojaat: body.slice(0, 2500), javob: raw }),
+        },
       ],
       response_format: {
         type: "json_schema",
@@ -68,11 +98,11 @@ export async function reviewReply(body: string, answer: string): Promise<ReplyRe
           schema: {
             type: "object",
             additionalProperties: false,
-            required: ["text", "safe", "reason", "proofNeeded", "proofReason"],
+            required: ["text", "safe", "returnGuidance", "proofNeeded", "proofReason"],
             properties: {
               text: { type: "string" },
               safe: { type: "boolean" },
-              reason: { type: "string" },
+              returnGuidance: { type: "string" },
               proofNeeded: { type: "boolean" },
               proofReason: { type: "string" },
             },
@@ -84,7 +114,7 @@ export async function reviewReply(body: string, answer: string): Promise<ReplyRe
     const parsed = JSON.parse(result.choices[0]?.message?.content || "{}") as {
       text?: unknown;
       safe?: unknown;
-      reason?: unknown;
+      returnGuidance?: unknown;
       proofNeeded?: unknown;
       proofReason?: unknown;
     };
@@ -103,21 +133,37 @@ export async function reviewReply(body: string, answer: string): Promise<ReplyRe
     const polished = Boolean(finalText && finalText !== raw);
     const chosenText = finalText ?? normalizeSpacingAndScriptTokens(raw, script);
 
-    const holdReason =
-      short || chosenText.length < 35
-        ? "Javob juda qisqa"
-        : parsed.safe === true
-          ? null
-          : String(parsed.reason || "Javobni tekshiring").slice(0, 300);
+    if (short || chosenText.length < 35 || parsed.safe !== true) {
+      const guidance =
+        typeof parsed.returnGuidance === "string" && parsed.returnGuidance.trim().length >= 10
+          ? parsed.returnGuidance.trim().slice(0, 350)
+          : buildCategoryReturnGuidance(
+              categoryName,
+              short || chosenText.length < 35
+                ? "Javob juda qisqa va to‘liq emas"
+                : "Javobda aniq sana, vaqt yoki bajarilgan ish tafsilotlari yetishmaydi",
+            );
+      return {
+        text: chosenText,
+        reason: guidance,
+        autoReturn: true,
+        returnGuidance: guidance,
+        proofNeeded,
+        proofReason,
+        polished,
+      };
+    }
 
     return {
       text: chosenText,
-      reason: holdReason,
+      reason: null,
+      autoReturn: false,
+      returnGuidance: null,
       proofNeeded,
       proofReason,
       polished,
     };
   } catch {
-    return hold("Avtomatik tekshiruv yakunlanmadi", normalizeSpacingAndScriptTokens(raw, script));
+    return holdForAdmin("Avtomatik tekshiruv yakunlanmadi", normalizeSpacingAndScriptTokens(raw, script));
   }
 }

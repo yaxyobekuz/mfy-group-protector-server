@@ -265,8 +265,14 @@ export class IssueReviewsController {
           body: audit + "\n" + (issue.operatorReason ?? "") + (note ? "\n" + note : ""),
         },
       });
-      return { notify, requester: issue.operatorRequester, publicNo: issue.publicNo };
+      return {
+        notify,
+        requester: issue.operatorRequester,
+        publicNo: issue.publicNo,
+        kind: (transfer ? "transfer" : "recheck") as "transfer" | "recheck",
+      };
     });
+    void this.notify.clearApprovalBotMessages(result.kind, id).catch(() => undefined);
     if (result.notify) void this.notify.notifyStaffAssigned(id, user.id).catch(() => undefined);
     if (!dto.approve && result.requester)
       void this.notify.notifyStaffReturned({
