@@ -22,7 +22,7 @@ export const UPLOADS_DIR = env.uploadsDir;
 /** Eng katta fayl hajmi (bayt). 25 MB — qisqa video ham sig'adi. */
 export const MAX_FILE_SIZE = 25 * 1024 * 1024;
 
-export type AttachmentKind = "photo" | "video";
+export type AttachmentKind = "photo" | "video" | "document";
 
 /**
  * RUXSAT ETILGAN TURLAR — magic-byte "imzosi" bo'yicha.
@@ -55,4 +55,7 @@ export const SIGNATURES: FileSignature[] = [
   { kind: "video", mime: "video/mp4", ext: ".mp4", magic: [0x66, 0x74, 0x79, 0x70], offset: 4 },
   // QuickTime (iPhone .mov): offset 4 "ftypqt".
   { kind: "video", mime: "video/quicktime", ext: ".mov", magic: [0x66, 0x74, 0x79, 0x70, 0x71, 0x74], offset: 4 },
+  // ── HUJJAT (FAQAT IJROCHI DALILLARI UCHUN) ────────────────────
+  // PDF: "%PDF-" (dalolatnoma, rasmiy xat, grafik, kvitansiya).
+  { kind: "document", mime: "application/pdf", ext: ".pdf", magic: [0x25, 0x50, 0x44, 0x46, 0x2d] },
 ];

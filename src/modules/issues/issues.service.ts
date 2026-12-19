@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { reviewReply as reviewPrivateReply } from "./review";
 import { reportSelect, tally } from "../signals/incident";
 import { normalizeForRepeatCheck, reviewGroupReply } from "./group-reply";
+import { polishPublicComment } from "./reply-polish";
 import { env } from "../../config/env.config";
 import { MAX_FILE_SIZE } from "../uploads/uploads.constants";
 import { UploadsService } from "../uploads/uploads.service";
@@ -45,7 +46,7 @@ import { POINTS } from "../../common/points";
 import {
   IssueSource,
   IssueStatus, SignalStatus,
-  type IssuePriority,
+  IssuePriority,
   Prisma,
 } from "@prisma/client";
 import { AssignmentRulesService } from "./assignment-rules.service";
@@ -463,7 +464,16 @@ export class IssuesService {
     const issue = await this.prisma.issue.findUnique({
       where: { id, categoryId: scope.viewCategoryId ?? undefined },
       include: {
-        category: { select: { id: true, name: true, color: true, icon: true, requireResolutionPhoto: true } },
+        category: {
+          select: {
+            id: true,
+            name: true,
+            color: true,
+            icon: true,
+            requireResolutionPhoto: true,
+            resolutionProofMode: true,
+          },
+        },
         mahalla: {
           select: {
             id: true,
@@ -606,6 +616,16 @@ export class IssuesService {
         .map(({ incomingKey, readBy, ...c }) => c),
       ...(scope.viewCategoryId ? { duplicates: [], duplicateOf: null, duplicateOfId: null } : {}),
       channel: this.deriveChannel(issue.source, issue.sourceMeta),
+      proofRequirement: this.evaluateStaticProofRequirement({
+        priority: issue.priority,
+        citizenVerifyStatus: issue.citizenVerifyStatus,
+        operatorTask: issue.operatorTask,
+        category: issue.category,
+        attachments: issue.attachments,
+        hasPriorDispute: issue.comments.some((c) =>
+          /Admin qayta ochdi|Fuqaro muammo hal bo‘lmaganini bildirdi/i.test(c.body),
+        ),
+      }),
       signalGroupKey: effectiveGroupKey,
       siblingIssues,
       openSiblingSignals,
@@ -981,6 +1001,74 @@ export class IssuesService {
     }
   }
 
+  async findDuplicateProof(issueId: string, sha256?: string | null): Promise<string | null> {
+    if (!sha256) return null;
+    const current = await this.prisma.issue.findUnique({
+      where: { id: issueId },
+      select: { duplicateOfId: true },
+    });
+    const excludeIssueIds = [issueId, ...(current?.duplicateOfId ? [current.duplicateOfId] : [])];
+    const existing = await this.prisma.issueAttachment.findFirst({
+      where: {
+        sha256,
+        purpose: "resolution",
+        issueId: { notIn: excludeIssueIds },
+        issue: {
+          duplicateOfId: { not: issueId },
+          ...(current?.duplicateOfId ? { NOT: { duplicateOfId: current.duplicateOfId } } : {}),
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { issue: { select: { publicNo: true } } },
+    });
+    return existing?.issue.publicNo ?? null;
+  }
+
+  private evaluateStaticProofRequirement(issue: {
+    priority: IssuePriority;
+    citizenVerifyStatus?: string | null;
+    operatorTask?: string | null;
+    category: { resolutionProofMode?: string | null; requireResolutionPhoto?: boolean };
+    attachments: Array<{ purpose?: string | null }>;
+    hasPriorDispute?: boolean;
+  }): { mode: "optional" | "smart" | "always"; required: boolean; reasons: string[] } {
+    const rawMode = issue.category.resolutionProofMode;
+    const mode: "optional" | "smart" | "always" =
+      rawMode === "always" || rawMode === "optional" || rawMode === "smart"
+        ? rawMode
+        : issue.category.requireResolutionPhoto
+          ? "always"
+          : "smart";
+
+    if (mode === "optional") {
+      return { mode, required: false, reasons: [] };
+    }
+    if (mode === "always") {
+      return {
+        mode,
+        required: true,
+        reasons: ["Yo‘nalish qoidasi bo‘yicha tasdiqlovchi dalil (foto, video yoki PDF) majburiy"],
+      };
+    }
+
+    const reasons: string[] = [];
+    if (issue.priority === IssuePriority.high || issue.priority === IssuePriority.urgent) {
+      reasons.push("Yuqori / shoshilinch muhimlikdagi murojaat — tasdiqlovchi dalil majburiy");
+    }
+    if (issue.attachments.some((a) => !a.purpose || a.purpose === "citizen")) {
+      reasons.push("Fuqaro muammo bo‘yicha foto/video biriktirgan — natija dalili kerak");
+    }
+    if (
+      issue.citizenVerifyStatus === "disputed" ||
+      issue.operatorTask === "recheck" ||
+      issue.attachments.some((a) => a.purpose === "citizen_dispute") ||
+      issue.hasPriorDispute
+    ) {
+      reasons.push("Fuqaro e’tirozi / qayta tekshiruvdan keyin tasdiqlovchi dalil majburiy");
+    }
+    return { mode, required: reasons.length > 0, reasons };
+  }
+
   private async resolveActiveBotChat(issue: {
     id: string;
     source: IssueSource;
@@ -1026,6 +1114,8 @@ export class IssuesService {
     }
 
     let resolutionText = dto.resolution.trim();
+    const rawResolution = resolutionText;
+    let wasAiPolished = false;
     if (issue.source !== IssueSource.signal && resolutionText.length < 10)
       throw new BadRequestException("Kamida 10 belgi");
     if (!resolutionText) throw new BadRequestException("Javobni kiriting");
@@ -1073,19 +1163,71 @@ export class IssuesService {
               resolutionText,
             );
 
-      // Additional anti-rubber-stamp checks for non-admin submitters (viewers & district operators).
+      const polishedText = review.text || resolutionText;
+
+      // Smart proof enforcement, SHA-256 duplicate-proof check, and anti-rubber-stamp checks for non-admins.
       let holdReason: string | null = null;
       if (!isAdminOrOwner) {
-        const existingResPhotoCount = issue.attachments.length;
-        const totalResPhotos = existingResPhotoCount + resolutionAttachmentRefs.length;
-        if (issue.category.requireResolutionPhoto && totalResPhotos === 0) {
-          holdReason = "Ushbu yo‘nalish uchun natija foto/video dalili majburiy — admin tekshiruvi kerak";
+        const existingResAttachments = issue.attachments.filter((a) => a.purpose === "resolution");
+        const totalResProofs = existingResAttachments.length + resolutionAttachmentRefs.length;
+
+        const hasPriorDispute =
+          (await this.prisma.issueComment.count({
+            where: {
+              issueId: id,
+              OR: [
+                { body: { contains: "Admin qayta ochdi" } },
+                { body: { contains: "Fuqaro muammo hal bo‘lmaganini bildirdi" } },
+              ],
+            },
+          })) > 0;
+        const staticReq = this.evaluateStaticProofRequirement({
+          priority: issue.priority,
+          citizenVerifyStatus: issue.citizenVerifyStatus,
+          operatorTask: issue.operatorTask,
+          category: issue.category,
+          attachments: issue.attachments,
+          hasPriorDispute,
+        });
+
+        const proofReasons = [...staticReq.reasons];
+        if (staticReq.mode === "smart" && !staticReq.required && review.proofNeeded) {
+          proofReasons.push(
+            review.proofReason ||
+              "Bajarilgan ish yoki rasmiy natija bo‘yicha tasdiqlovchi dalil (foto, video yoki PDF) kerak",
+          );
         }
+        const proofRequired =
+          staticReq.mode === "always" || (staticReq.mode === "smart" && proofReasons.length > 0);
+
+        if (proofRequired && totalResProofs === 0) {
+          const cleanNoProof = dto.noProofReason?.trim() ?? "";
+          if (cleanNoProof.length < 10) {
+            throw new BadRequestException({
+              message:
+                "Ushbu murojaat uchun tasdiqlovchi dalil (foto, video yoki PDF) yuklash majburiy. Fayl ilova qilish imkoni bo‘lmasa, sababini kamida 10 ta belgi bilan ko‘rsatib admin tasdig‘iga yuboring.",
+              errors: { proof: proofReasons },
+            });
+          }
+          holdReason = `Dalilsiz yuborildi (admin tasdig‘i shart): ${cleanNoProof}`;
+        }
+
+        // SHA-256 duplicate-proof check (prevents reusing an old photo/PDF across unrelated appeals).
+        if (!holdReason && resolutionAttachmentRefs.length > 0) {
+          for (const ref of resolutionAttachmentRefs) {
+            const dupPublicNo = await this.findDuplicateProof(id, ref.sha256);
+            if (dupPublicNo) {
+              holdReason = `Takroriy dalil fayli: ushbu fayl avval ${dupPublicNo} murojaatida ishlatilgan — admin tekshiruvi kerak`;
+              break;
+            }
+          }
+        }
+
         if (!holdReason && review.reason) {
           holdReason = review.reason;
         }
         if (!holdReason) {
-          const normKey = normalizeForRepeatCheck(resolutionText);
+          const normKey = normalizeForRepeatCheck(rawResolution);
           if (normKey.length >= 12) {
             const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
             const recentSameActor = await this.prisma.issue.findMany({
@@ -1102,7 +1244,9 @@ export class IssuesService {
             });
             const repeatMatches = recentSameActor.filter((row) => {
               const t = row.resolution ?? row.replyDraft ?? "";
-              return t && normalizeForRepeatCheck(t) === normKey;
+              if (!t) return false;
+              const normExisting = normalizeForRepeatCheck(t);
+              return normExisting === normKey || normExisting === normalizeForRepeatCheck(polishedText);
             }).length;
             if (repeatMatches >= 2) {
               holdReason = `Bir xil shablon javob 24 soat ichida ${repeatMatches + 1} marta takrorlandi — admin tekshiruvi kerak`;
@@ -1112,7 +1256,7 @@ export class IssuesService {
       }
 
       if (holdReason) {
-        const draftText = review.reason ? review.text : review.text || resolutionText;
+        const draftText = polishedText;
         const result = await this.prisma.issue.updateMany({
           where: { id, updatedAt: issue.updatedAt, replyDraft: null, status: issue.status },
           data: { replyDraft: draftText, replyRequester: scope.userId, replyReviewReason: holdReason },
@@ -1129,6 +1273,7 @@ export class IssuesService {
               originalName: ref.originalName,
               purpose: "resolution",
               uploadedById: scope.userId,
+              sha256: ref.sha256 ?? null,
             })),
           });
         }
@@ -1137,7 +1282,7 @@ export class IssuesService {
             issueId: id,
             userId: scope.userId,
             isPublic: false,
-            body: `Admin tasdig‘iga yuborilgan javob (${holdReason}) — ${resolutionText}`,
+            body: `Admin tasdig‘iga yuborilgan javob (${holdReason})\nAsl matn: ${rawResolution}`,
           },
         });
         void this.notify
@@ -1153,7 +1298,9 @@ export class IssuesService {
           .catch(() => undefined);
         return { id, replyPending: true, status: issue.status, reason: holdReason };
       }
-      if (!review.reason) resolutionText = review.text;
+
+      resolutionText = polishedText;
+      wasAiPolished = review.polished && polishedText !== rawResolution;
     }
 
     if (dto.rejected) {
@@ -1253,15 +1400,29 @@ export class IssuesService {
           originalName: ref.originalName,
           purpose: "resolution",
           uploadedById: scope.userId,
+          sha256: ref.sha256 ?? null,
         })),
       });
+    }
+
+    if (wasAiPolished) {
+      await this.prisma.issueComment
+        .create({
+          data: {
+            issueId: id,
+            userId: scope.userId,
+            isPublic: false,
+            body: `📝 AI imlo va uslub tahriri qo‘llandi.\nAsl matn: ${rawResolution}`,
+          },
+        })
+        .catch(() => undefined);
     }
 
     const resolutionPhotos = !dto.rejected
       ? await this.prisma.issueAttachment.findMany({
           where: { issueId: id, purpose: "resolution" },
           orderBy: { createdAt: "asc" },
-          take: 3,
+          take: 5,
           select: { kind: true, path: true, originalName: true },
         })
       : [];
@@ -1827,11 +1988,24 @@ export class IssuesService {
       throw new ConflictException("Avval operator qarorini kuting");
     if (dto.isPublic && (dto.body.trim().length < 2 || dto.body.length > 3500))
       throw new BadRequestException("Ochiq izoh 2–3500 belgidan iborat bo‘lishi kerak");
+
+    let commentBody = dto.body.trim();
+    if (dto.isPublic) {
+      const polished = await polishPublicComment(
+        { category: issue.category.name, title: issue.title },
+        commentBody,
+      );
+      if (polished.changed) {
+        this.logger.log(`[AUDIT] issue.comment_polished issueId=${id} actor=${scope.userId} script=${polished.script}`);
+      }
+      commentBody = polished.text;
+    }
+
     const comment = await this.prisma.issueComment.create({
       data: {
         issueId: id,
         userId: scope.userId,
-        body: dto.body.trim(),
+        body: commentBody,
         isPublic: dto.isPublic ?? false,
       },
       include: { user: { select: { id: true, firstName: true, lastName: true } } },
@@ -2152,6 +2326,9 @@ export class IssuesService {
         publicNo: true,
         title: true,
         status: true,
+        priority: true,
+        duplicateOfId: true,
+        citizenVerifyStatus: true,
         rejectPending: true,
         operatorTask: true,
         replyDraft: true,
@@ -2172,15 +2349,22 @@ export class IssuesService {
         mahallaId: true,
         authorChatId: true,
         citizenId: true,
-        category: { select: { name: true, orgName: true, slaHours: true, requireResolutionPhoto: true } },
+        category: {
+          select: {
+            name: true,
+            orgName: true,
+            slaHours: true,
+            requireResolutionPhoto: true,
+            resolutionProofMode: true,
+          },
+        },
         // ⚠️ MOBIL MUROJAATDA `authorChatId` NULL: javob fuqaroning
         // SHAXSIY chatiga (`citizen.telegramId`) boradi. Manzilni bir
         // joydan o'qiymiz — `replyChatId` ikkisidan mavjudini tanlaydi.
         citizen: { select: { telegramId: true, isBlocked: true, deletedAt: true } },
         mahalla: { select: { districtId: true, district: { select: { name: true } } } },
         attachments: {
-          where: { purpose: "resolution" },
-          select: { id: true, kind: true, path: true, originalName: true },
+          select: { id: true, kind: true, path: true, originalName: true, purpose: true, sha256: true },
         },
       },
     });

@@ -825,10 +825,13 @@ export class BotApprovalsService {
     for (let i = 0; i < issue.attachments.length; i++) {
       const att = issue.attachments[i]!;
       const absPath = path.resolve(UPLOADS_DIR, path.basename(att.path));
-      const mediaType = att.kind === "video" ? "video" : "photo";
+      const mediaType =
+        att.kind === "video" ? "video" : att.kind === "document" ? "document" : "photo";
       const purposeLabel =
         att.purpose === "resolution"
-          ? "📷 Ijrochi dalili (natija)"
+          ? att.kind === "document"
+            ? "📄 Ijrochi dalili (hujjat)"
+            : "📷 Ijrochi dalili (natija)"
           : att.purpose === "citizen_dispute"
             ? "🚨 Fuqaro e’tirozi dalili"
             : "📎 Fuqaro fayli";

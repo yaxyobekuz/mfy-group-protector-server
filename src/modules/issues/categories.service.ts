@@ -57,6 +57,7 @@ export class CategoriesService {
       sortOrder: category.sortOrder,
       isActive: category.isActive,
       requireResolutionPhoto: category.requireResolutionPhoto,
+      resolutionProofMode: category.resolutionProofMode,
       issueCount: category._count.issues,
     }));
   }
@@ -123,7 +124,12 @@ export class CategoriesService {
         slaHours: dto.slaHours ?? 72,
         orgName: dto.orgName?.trim() || null,
         sortOrder: dto.sortOrder ?? 0,
-        requireResolutionPhoto: dto.requireResolutionPhoto ?? false,
+        resolutionProofMode:
+          dto.resolutionProofMode ?? (dto.requireResolutionPhoto ? "always" : "smart"),
+        requireResolutionPhoto:
+          dto.resolutionProofMode !== undefined
+            ? dto.resolutionProofMode === "always"
+            : (dto.requireResolutionPhoto ?? false),
       },
     });
 
@@ -153,9 +159,17 @@ export class CategoriesService {
         ...(dto.orgName !== undefined ? { orgName: dto.orgName?.trim() || null } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
-        ...(dto.requireResolutionPhoto !== undefined
-          ? { requireResolutionPhoto: dto.requireResolutionPhoto }
-          : {}),
+        ...(dto.resolutionProofMode !== undefined
+          ? {
+              resolutionProofMode: dto.resolutionProofMode,
+              requireResolutionPhoto: dto.resolutionProofMode === "always",
+            }
+          : dto.requireResolutionPhoto !== undefined
+            ? {
+                requireResolutionPhoto: dto.requireResolutionPhoto,
+                resolutionProofMode: dto.requireResolutionPhoto ? "always" : "optional",
+              }
+            : {}),
       },
     });
 

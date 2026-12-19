@@ -106,17 +106,20 @@ export class IssueNotifyService {
 
     const delivered = await this.sendPayload(payload, "Fuqaro bot javobi yuborilmadi");
     if (delivered && !input.rejected && input.resolutionPhotos && input.resolutionPhotos.length > 0) {
-      const photos = input.resolutionPhotos.slice(0, 3);
+      const photos = input.resolutionPhotos.slice(0, 5);
       for (let i = 0; i < photos.length; i++) {
         const att = photos[i]!;
         const absPath = path.resolve(UPLOADS_DIR, path.basename(att.path));
+        const mediaType =
+          att.kind === "video" ? "video" : att.kind === "document" ? "document" : "photo";
+        const icon = att.kind === "document" ? "📄" : att.kind === "video" ? "🎬" : "📷";
         await sendMedia(input.chatId, {
-          mediaType: att.kind === "video" ? "video" : "photo",
+          mediaType,
           mediaPath: absPath,
           mediaName: att.originalName ?? att.path,
           caption:
             i === 0
-              ? `📷 <b>${this.escapeHtml(input.publicNo)}</b> — bajarilgan ish bo‘yicha dalil`
+              ? `${icon} <b>${this.escapeHtml(input.publicNo)}</b> — bajarilgan ish bo‘yicha dalil`
               : undefined,
         }).catch(() => undefined);
       }

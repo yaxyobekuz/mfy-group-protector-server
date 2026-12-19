@@ -114,12 +114,18 @@ export class ResolveIssueDto {
   /** `true` → rad etildi, `false`/berilmagan → hal qilindi. */
   @IsOptional() @IsBoolean() rejected?: boolean;
 
-  /** Ijrochi yuklagan natija foto/video dalillari (imzolangan tokenlar). */
+  /** Ijrochi yuklagan natija dalillari (foto, video yoki PDF — imzolangan tokenlar). */
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(5)
   @IsString({ each: true })
   attachmentTokens?: string[];
+
+  /** Agar dalil fayli ilova qilish imkoni bo'lmasa — sabab (admin tasdig'iga yuboriladi). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  noProofReason?: string;
 }
 
 export class ReturnApprovalDto {
@@ -164,6 +170,7 @@ export class CreateCategoryDto {
 
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) sortOrder?: number;
   @IsOptional() @IsBoolean() requireResolutionPhoto?: boolean;
+  @IsOptional() @IsIn(["optional", "smart", "always"]) resolutionProofMode?: "optional" | "smart" | "always";
 }
 
 export class UpdateCategoryDto {
@@ -184,6 +191,7 @@ export class UpdateCategoryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) sortOrder?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
   @IsOptional() @IsBoolean() requireResolutionPhoto?: boolean;
+  @IsOptional() @IsIn(["optional", "smart", "always"]) resolutionProofMode?: "optional" | "smart" | "always";
 }
 
 // ── IJROCHI QOIDASI (TUMAN × YO'NALISH → XODIM) ────────────────────

@@ -190,7 +190,9 @@ export class IssuesController {
   ) {
     if (!file) throw new BadRequestException("Fayl tanlanmagan");
     await this.issues.assertCanUploadResolutionMedia(id, toScope(user));
-    return this.uploads.save(file, ["photo", "video"]);
+    const saved = await this.uploads.save(file, ["photo", "video", "document"]);
+    const duplicateOfPublicNo = await this.issues.findDuplicateProof(id, saved.sha256);
+    return { ...saved, duplicateOfPublicNo };
   }
 
   @Patch(":id/resolve")

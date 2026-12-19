@@ -14,7 +14,7 @@
  * (qoralama muddati bilan ayni).
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -35,6 +35,7 @@ export interface AttachmentRef {
   mime: string;
   size: number;
   originalName: string | null;
+  sha256?: string;
 }
 
 const SIGN_CONTEXT = "upload";
@@ -69,7 +70,7 @@ export class UploadsService {
      * o'zgarmaydi.
      */
     allowedKinds: readonly AttachmentKind[] = ["photo", "video"],
-  ): Promise<{ token: string; kind: AttachmentKind; url: string; size: number }> {
+  ): Promise<{ token: string; kind: AttachmentKind; url: string; size: number; sha256: string }> {
     if (!file?.buffer || file.size === 0) {
       throw new BadRequestException("Fayl bo'sh");
     }
@@ -87,9 +88,14 @@ export class UploadsService {
     }
 
     const signature = this.detect(file.buffer);
+    const allowedLabel = allowedKinds.includes("document")
+      ? "surat, video yoki PDF hujjat"
+      : allowedKinds.includes("video")
+        ? "surat yoki video"
+        : "surat";
     if (!signature) {
       throw new BadRequestException(
-        "Fayl turi qo'llab-quvvatlanmaydi — faqat surat yoki video",
+        `Fayl turi qo'llab-quvvatlanmaydi — faqat ${allowedLabel}`,
       );
     }
 
@@ -100,9 +106,11 @@ export class UploadsService {
      */
     if (!allowedKinds.includes(signature.kind)) {
       throw new BadRequestException(
-        "Bu yerda faqat surat yuborish mumkin",
+        `Bu yerda faqat ${allowedLabel} yuborish mumkin`,
       );
     }
+
+    const sha256 = createHash("sha256").update(file.buffer).digest("hex");
 
     // ⚠️ DISK NOMI UUID — asl nomdan mustaqil (yo'l hujumidan himoya).
     const diskName = `${randomUUID()}${signature.ext}`;
@@ -118,6 +126,7 @@ export class UploadsService {
       // ⚠️ ASL NOM KESILADI va faqat saqlanadi — hech qachon yo'l
       // sifatida ishlatilmaydi.
       originalName: file.originalname?.slice(0, 200) ?? null,
+      sha256,
     };
 
     return {
@@ -125,6 +134,7 @@ export class UploadsService {
       kind: signature.kind,
       url: ref.path,
       size: file.size,
+      sha256,
     };
   }
 

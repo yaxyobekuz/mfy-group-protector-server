@@ -768,8 +768,10 @@ model IssueCategory {
   /// Qattiq o'chirish tarixni buzardi.
   isActive Boolean @default(true) @map("is_active")
 
-  /// Hal qilinganda ijrochidan foto/video dalil talab qilinsinmi.
+  /// Hal qilinganda ijrochidan foto/video dalil talab qilinsinmi (legacy alias: resolutionProofMode === "always").
   requireResolutionPhoto Boolean @default(false) @map("require_resolution_photo")
+  /// Dalil rejimi: "optional" (ixtiyoriy) | "smart" (aqlli — muhim/jismoniy hollarda) | "always" (har doim majburiy).
+  resolutionProofMode    String  @default("smart") @map("resolution_proof_mode")
 
   /// ── KICHIK YO'NALISH (ota-bola) ───────────────────────
   ///
@@ -1039,6 +1041,8 @@ model IssueAttachment {
   /// `citizen` (fuqaro dalili) | `resolution` (ijrochi natija dalili) | `citizen_dispute` (fuqaro e'tirozi).
   purpose      String  @default("citizen")
   uploadedById String? @map("uploaded_by_id")
+  /// Fayl mazmuni SHA-256 xeshi — bir xil eski rasmni boshqa murojaatlarga qayta yuklashni aniqlash uchun.
+  sha256       String? @map("sha256")
 
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -1046,12 +1050,14 @@ model IssueAttachment {
 
   @@index([issueId, createdAt])
   @@index([issueId, purpose])
+  @@index([sha256, purpose])
   @@map("issue_attachments")
 }
 
 enum IssueAttachmentKind {
   photo
   video
+  document
 }
 
 /// MUAMMO YOZISHMASI — ichki izohlar.

@@ -256,8 +256,8 @@ export function renderReplyApprovalCard(input: {
   }
   lines.push(
     resPhotos > 0
-      ? `📷 <b>Natija dalili:</b> ${resPhotos} ta foto/video biriktirilgan`
-      : "⚠️ <b>Natija dalili:</b> foto/video biriktirilmagan",
+      ? `📎 <b>Natija dalili:</b> ${resPhotos} ta fayl (foto/video/PDF) biriktirilgan`
+      : "⚠️ <b>Natija dalili:</b> dalil fayli biriktirilmagan",
   );
   if (input.attachmentCount > 0) {
     lines.push(`📎 <b>Jami fayllar:</b> ${input.attachmentCount} ta`);
@@ -281,7 +281,7 @@ export function renderReplyApprovalCard(input: {
     [{ text: "↩️ Ijrochiga qaytarish", callback_data: `ap:rt:p:${input.id}` }],
   ];
   if (input.attachmentCount > 0) {
-    buttons.push([{ text: `📎 Rasmlarni ko‘rish (${input.attachmentCount})`, callback_data: `ap:md:${input.id}` }]);
+    buttons.push([{ text: `📎 Fayllarni ko‘rish (${input.attachmentCount})`, callback_data: `ap:md:${input.id}` }]);
   }
   buttons.push([{ text: "✏️ Panelda tahrirlash / ochish", url: panelUrl }]);
 
@@ -351,7 +351,7 @@ export function renderIssueRejectApprovalCard(input: {
     [{ text: "↩️ Ishga qaytarish", callback_data: `ap:rt:i:${input.id}` }],
   ];
   if (input.attachmentCount > 0) {
-    buttons.push([{ text: `📎 Rasmlarni ko‘rish (${input.attachmentCount})`, callback_data: `ap:md:${input.id}` }]);
+    buttons.push([{ text: `📎 Fayllarni ko‘rish (${input.attachmentCount})`, callback_data: `ap:md:${input.id}` }]);
   }
   buttons.push([{ text: "🌐 Panelda ochish", url: panelUrl }]);
 
@@ -409,7 +409,7 @@ export function renderTransferApprovalCard(input: {
     [{ text: "↩️ Ijrochiga qaytarish", callback_data: `ap:rt:t:${input.id}` }],
   ];
   if (input.attachmentCount > 0) {
-    buttons.push([{ text: `📎 Rasmlarni ko‘rish (${input.attachmentCount})`, callback_data: `ap:md:${input.id}` }]);
+    buttons.push([{ text: `📎 Fayllarni ko‘rish (${input.attachmentCount})`, callback_data: `ap:md:${input.id}` }]);
   }
   buttons.push([{ text: "🌐 Panelda ochish", url: panelUrl }]);
 
