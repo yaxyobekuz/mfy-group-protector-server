@@ -103,13 +103,13 @@ export function hazardous(text: string) {
 export function disputed(text: string) {
   const s = fold(text);
   return (
-    (/\b(?:hali\w*|xali\w*|hanuz|xanuz|hamon|xamon|haligacha|baribir|avvalgidek|aytdi\w*|yolg[oa]n\w*|dedin\w*|dedilar|deyapsiz\w*|do six por|po prezhnemu|tak i)\b/.test(
+    (/\b(?:hali(?!gi\b)\w*|xali(?!gi\b)\w*|hanuz|xanuz|hamon|xamon|haligacha|baribir|avvalgidek|aytdi\w*|yolg[oa]n\w*|dedin\w*|dedilar|deyapsiz\w*|do six por|po prezhnemu|tak i)\b/.test(
       s,
     ) &&
-      /y[ou][kq]|kelma|kemay|kemiy|ishlama|yonma|yo[qk]ilma|berilma|yechilma|ketma|ketilma|olinma|qilinma|bolma|tiklanma|net|ne (?:dali|zabral|rabota)|yolg[oa]n/.test(
+      /\b(?:y[ou][kq](?:mi|ku|da|ligi\w*|lar|u)?\b|kelma|kemay|kemiy|ishlama|yonma|yo[qk]ilma|berilma|yechilma|ketma|ketilma|olinma|qilinma|bolma|tiklanma|net\b|ne (?:dali|zabral|rabota)|yolg[oa]n)/.test(
         s,
       )) ||
-    /hal (?:bolma|qilinma|kilinma)|bartaraf (?:etilma|qilinma)|muammo davom|yolg[oa]n javob|reshena ne byla|ne reshena/.test(
+    /\b(?:hal (?:bolma|qilinma|kilinma)|bartaraf (?:etilma|qilinma)|muammo davom|yolg[oa]n javob|reshena ne byla|ne reshena)/.test(
       s,
     )
   );

@@ -467,8 +467,8 @@ export function renderRecheckApprovalCard(input: {
   );
 
   const buttons: TelegramInlineButton[][] = [
+    [{ text: "✅ Yopiq qoldirish", callback_data: `ap:kc:${input.id}` }],
     [{ text: "🔄 Ijroga qaytarish (qayta ochish)", callback_data: `ap:ok:c:${input.id}` }],
-    [{ text: "✅ Yopiq qoldirish", callback_data: `ap:rt:c:${input.id}` }],
   ];
   if (totalFiles > 0) {
     buttons.push([{ text: `📎 Rasmlarni ko‘rish (${totalFiles})`, callback_data: `ap:md:${input.id}` }]);

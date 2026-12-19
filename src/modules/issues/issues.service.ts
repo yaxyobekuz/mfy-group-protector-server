@@ -2514,6 +2514,36 @@ export class IssuesService {
       };
     }
 
+    if (!dto.confirmed && issue.operatorTask === "recheck") {
+      return {
+        ok: false,
+        alreadyHandled: true,
+        status: "disputed",
+        publicNo: issue.publicNo,
+        message: "E’tirozingiz allaqachon viloyat ma’muriyatiga (admin) tekshiruv uchun yuborilgan.",
+      };
+    }
+
+    if (!dto.confirmed && (issue.citizenVerifyStatus === "confirmed" || issue.citizenVerifyStatus === "admin_closed")) {
+      return {
+        ok: false,
+        alreadyHandled: true,
+        status: issue.citizenVerifyStatus,
+        publicNo: issue.publicNo,
+        message: "Bu murojaat bo‘yicha yakuniy qaror qabul qilingan.",
+      };
+    }
+
+    if (dto.confirmed && issue.citizenVerifyStatus === "confirmed") {
+      return {
+        ok: true,
+        alreadyHandled: true,
+        status: "confirmed",
+        publicNo: issue.publicNo,
+        message: "✅ Murojaatingiz allaqachon tasdiqlangan.",
+      };
+    }
+
     const now = new Date();
     const cleanNote = dto.note?.trim() || null;
 

@@ -27,6 +27,7 @@ const SOURCE_LABELS: Record<string, string> = {
 const VERIFY_LABELS: Record<string, string> = {
   confirmed: "Tasdiqladi (Ha)",
   disputed: "E’tiroz bildirdi (Yo‘q)",
+  admin_closed: "Admin yopiq qoldirdi",
   pending: "Kutilmoqda",
 };
 

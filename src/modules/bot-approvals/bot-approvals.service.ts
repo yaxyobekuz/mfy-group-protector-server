@@ -561,7 +561,7 @@ export class BotApprovalsService {
         }
         this.assertPermission(user.role, user.permissions, "issues.assign");
         const approve = input.action === "approve";
-        if (!approve && resolvedNote.length < 5) {
+        if (kind === "transfer" && !approve && resolvedNote.length < 5) {
           throw new BadRequestException("Qaror sababi kamida 5 ta belgidan iborat bo‘lishi kerak");
         }
 
@@ -586,7 +586,7 @@ export class BotApprovalsService {
 
           const transfer = issue.operatorTask === "transfer";
           const data: Prisma.IssueUncheckedUpdateManyInput = { ...CLEAR_OPERATOR_TASK };
-          let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Admin avvalgi qarorni saqladi";
+          let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Admin murojaatni yopiq qoldirdi";
           let notifyUserId: string | null = null;
           let targetName = "";
 
@@ -641,7 +641,10 @@ export class BotApprovalsService {
             data.citizenVerifiedAt = null;
             data.citizenVerifyNote = null;
             notifyUserId = issue.assigneeId;
-            audit = "Admin qayta ochdi · Avvalgi javob · " + (issue.resolution ?? "");
+            audit = "Admin qayta ijroga qaytardi · Avvalgi javob · " + (issue.resolution ?? "");
+          } else if (!transfer) {
+            data.citizenVerifyStatus = "admin_closed";
+            data.citizenVerifiedAt = new Date();
           }
 
           const updated = await tx.issue.updateMany({
@@ -650,11 +653,12 @@ export class BotApprovalsService {
           });
           if (updated.count !== 1) return { alreadyHandled: true as const };
 
+          const commentParts = [audit, issue.operatorReason?.trim(), resolvedNote || undefined].filter(Boolean);
           await tx.issueComment.create({
             data: {
               issueId: input.id,
               userId: user.id,
-              body: audit + "\n" + (issue.operatorReason ?? "") + (resolvedNote ? "\n" + resolvedNote : ""),
+              body: commentParts.join("\n"),
             },
           });
 
@@ -682,7 +686,7 @@ export class BotApprovalsService {
           void this.notify.notifyStaffAssigned(input.id, user.id).catch(() => undefined);
         }
         void this.notify.clearApprovalBotMessages(kind, input.id).catch(() => undefined);
-        if (!approve && result.requester) {
+        if (kind === "transfer" && !approve && result.requester && resolvedNote) {
           void this.notify.notifyStaffReturned({
             kind: "transfer",
             requesterUserId: result.requester,
@@ -698,8 +702,8 @@ export class BotApprovalsService {
               ? `✅ Yo‘nalish o‘zgartirildi → ${result.targetName} · ${fullName} · ${nowLabel}`
               : `↩️ O‘tkazish rad etildi · ${fullName} · ${nowLabel}\nIzoh: ${resolvedNote}`
             : approve
-              ? `🔄 Murojaat qayta ochildi · ${fullName} · ${nowLabel}`
-              : `✅ Murojaat yopiq qoldirildi · ${fullName} · ${nowLabel}\nIzoh: ${resolvedNote}`;
+              ? `🔄 Murojaat ijroga qaytarildi · ${fullName} · ${nowLabel}`
+              : `✅ Murojaat yopiq qoldirildi · ${fullName} · ${nowLabel}${resolvedNote ? `\nIzoh: ${resolvedNote}` : ""}`;
 
         return { ok: true, statusLine, actorName: fullName, decidedAt: nowLabel, panelUrl };
       }

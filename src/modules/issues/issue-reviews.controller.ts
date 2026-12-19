@@ -23,7 +23,7 @@ class TransferRequest {
 class Decision {
   @IsString() @Length(1, 80) token!: string;
   @IsBoolean() approve!: boolean;
-  @IsOptional() @IsString() @Length(1, 1500) note?: string;
+  @IsOptional() @IsString() @Length(0, 1500) note?: string;
 }
 const pending = {
   operatorTask: null,
@@ -187,8 +187,7 @@ export class IssueReviewsController {
     if (!isAdmin && !isDistrictOperator) {
       throw new ForbiddenException("Faqat ma'mur yoki hudud operatori qaror chiqara oladi");
     }
-    const note = dto.note?.trim();
-    if (!dto.approve && (!note || note.length < 5)) throw new BadRequestException("Qaror sababini yozing");
+    const note = dto.note?.trim() || undefined;
     const result = await this.db.$transaction(async (tx) => {
       const issue = await tx.issue.findFirst({
         where: {
@@ -211,8 +210,11 @@ export class IssueReviewsController {
       if (!transfer && !isAdmin) {
         throw new ForbiddenException("Qayta tekshiruvni faqat viloyat ma'muri (admin) ko‘rib chiqadi");
       }
+      if (transfer && !dto.approve && (!note || note.length < 5)) {
+        throw new BadRequestException("Qaror sababini yozing");
+      }
       const data: Prisma.IssueUncheckedUpdateManyInput = { ...pending };
-      let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Admin avvalgi qarorni saqladi";
+      let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Admin murojaatni yopiq qoldirdi";
       let notify: string | null = null;
       if (dto.approve && transfer) {
         const districtId = issue.mahalla?.districtId;
@@ -251,18 +253,25 @@ export class IssueReviewsController {
         data.citizenVerifiedAt = null;
         data.citizenVerifyNote = null;
         notify = issue.assigneeId;
-        audit = "Admin qayta ochdi · Avvalgi javob · " + (issue.resolution ?? "");
+        audit = "Admin qayta ijroga qaytardi · Avvalgi javob · " + (issue.resolution ?? "");
+      } else if (!transfer) {
+        // Admin keeps the issue closed ("Yopiq qoldirish"):
+        // Mark citizenVerifyStatus = "admin_closed" so neither group monitoring (incident.ts)
+        // nor duplicate citizen bot clicks can bounce this resolved issue back into recheck.
+        data.citizenVerifyStatus = "admin_closed";
+        data.citizenVerifiedAt = new Date();
       }
       const updated = await tx.issue.updateMany({
         where: { id, updatedAt: issue.updatedAt, operatorToken: dto.token },
         data,
       });
       if (updated.count !== 1) throw new ConflictException("Qaror allaqachon qabul qilingan");
+      const commentParts = [audit, issue.operatorReason?.trim(), note].filter(Boolean);
       await tx.issueComment.create({
         data: {
           issueId: id,
           userId: user.id,
-          body: audit + "\n" + (issue.operatorReason ?? "") + (note ? "\n" + note : ""),
+          body: commentParts.join("\n"),
         },
       });
       return {
@@ -270,16 +279,31 @@ export class IssueReviewsController {
         requester: issue.operatorRequester,
         publicNo: issue.publicNo,
         kind: (transfer ? "transfer" : "recheck") as "transfer" | "recheck",
+        recheckReason: issue.operatorReason?.trim() || null,
       };
     });
     void this.notify.clearApprovalBotMessages(result.kind, id).catch(() => undefined);
-    if (result.notify) void this.notify.notifyStaffAssigned(id, user.id).catch(() => undefined);
-    if (!dto.approve && result.requester)
+    if (result.notify) {
+      if (result.kind === "recheck" && dto.approve && note) {
+        void this.notify
+          .notifyStaffReturned({
+            kind: "recheck",
+            requesterUserId: result.notify,
+            label: result.publicNo,
+            note,
+            linkPath: "/issues/" + id,
+          })
+          .catch(() => undefined);
+      } else {
+        void this.notify.notifyStaffAssigned(id, user.id).catch(() => undefined);
+      }
+    }
+    if (!dto.approve && result.kind === "transfer" && result.requester && note)
       void this.notify.notifyStaffReturned({
         kind: "transfer",
         requesterUserId: result.requester,
         label: result.publicNo,
-        note: note!,
+        note,
         linkPath: "/issues/" + id,
       });
     return { id };

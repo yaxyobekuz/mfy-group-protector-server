@@ -73,6 +73,7 @@ export async function recordUtility(
             assigneeId: true,
             publicNo: true,
             operatorTask: true,
+            citizenVerifyStatus: true,
             signalGroupKey: true,
             reviewedAt: true,
             mahalla: { select: { districtId: true } },
@@ -172,6 +173,8 @@ export async function recordUtility(
       issue.groupReplySentAt &&
       +sentAt > +issue.groupReplySentAt &&
       !issue.operatorTask &&
+      issue.citizenVerifyStatus !== "confirmed" &&
+      issue.citizenVerifyStatus !== "admin_closed" &&
       disputed(text)
     ) {
       const pending = await tx.issue.updateMany({
@@ -180,6 +183,10 @@ export async function recordUtility(
           operatorTask: null,
           status: "resolved",
           groupReplySentAt: issue.groupReplySentAt,
+          OR: [
+            { citizenVerifyStatus: null },
+            { citizenVerifyStatus: { notIn: ["confirmed", "admin_closed"] } },
+          ],
         },
         data: {
           operatorTask: "recheck",

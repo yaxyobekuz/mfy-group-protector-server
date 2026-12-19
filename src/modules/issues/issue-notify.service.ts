@@ -619,7 +619,7 @@ export class IssueNotifyService {
 
   async notifyStaffReturned(input: {
     requesterUserId: string | null | undefined;
-    kind: "signal" | "issue" | "reply" | "reminder" | "transfer";
+    kind: "signal" | "issue" | "reply" | "reminder" | "transfer" | "recheck";
     label: string;
     note: string;
     linkPath: string;
@@ -636,21 +636,31 @@ export class IssueNotifyService {
         return;
       }
 
-      const typeLabel = input.kind==="transfer"?"Yo‘nalishni o‘zgartirish":
-        input.kind === "reminder"
-          ? "Guruhga eslatma"
-          : input.kind === "reply"
-            ? "Guruhga javob"
-            : input.kind === "signal"
-              ? "Signal (Muammo emas)"
-              : "Murojaat (Rad etish)";
+      const typeLabel =
+        input.kind === "recheck"
+          ? "Qayta tekshiruv (Ijroga qaytarildi)"
+          : input.kind === "transfer"
+            ? "Yo‘nalishni o‘zgartirish"
+            : input.kind === "reminder"
+              ? "Guruhga eslatma"
+              : input.kind === "reply"
+                ? "Guruhga javob"
+                : input.kind === "signal"
+                  ? "Signal (Muammo emas)"
+                  : "Murojaat (Rad etish)";
+
+      const heading =
+        input.kind === "recheck"
+          ? "🔄 <b>Murojaat qayta ijroga qaytarildi</b>"
+          : "↩️ <b>So'rovingiz qaytarildi</b>";
+      const noteLabel = input.kind === "recheck" ? "Admin ko‘rsatmasi" : "Operator izohi";
 
       const lines = [
-        "↩️ <b>So'rovingiz qaytarildi</b>",
+        heading,
         "",
         `<b>Turi:</b> ${this.escapeHtml(typeLabel)}`,
         `<b>Ob'yekt:</b> ${this.escapeHtml(truncateText(input.label, 140))}`,
-        `<b>Operator izohi:</b> ${this.escapeHtml(truncateText(input.note, 300))}`,
+        `<b>${noteLabel}:</b> ${this.escapeHtml(truncateText(input.note, 300))}`,
         "",
         `<a href="${ADMIN_URL}${input.linkPath}">Admin panelda ochish</a>`,
       ];
