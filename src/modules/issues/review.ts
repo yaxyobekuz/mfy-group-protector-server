@@ -44,7 +44,7 @@ export async function reviewReply(body: string, answer: string): Promise<ReplyRe
       apiKey: env.aiApiKey,
       baseURL: env.aiBaseUrl,
       timeout: 20_000,
-      maxRetries: 0,
+      maxRetries: 1,
     });
     const result = await ai.chat.completions.create({
       model: MODEL,

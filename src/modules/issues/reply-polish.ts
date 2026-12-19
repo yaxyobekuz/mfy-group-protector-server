@@ -221,7 +221,7 @@ export async function strictPolishRetry(
       apiKey: env.aiApiKey,
       baseURL: env.aiBaseUrl,
       timeout: timeoutMs,
-      maxRetries: 0,
+      maxRetries: 1,
     });
     const res = await ai.chat.completions.create({
       model: MODEL,
@@ -277,7 +277,7 @@ export async function polishPublicComment(
       apiKey: env.aiApiKey,
       baseURL: env.aiBaseUrl,
       timeout: 12_000,
-      maxRetries: 0,
+      maxRetries: 1,
     });
     const completion = await ai.chat.completions.create({
       model: MODEL,

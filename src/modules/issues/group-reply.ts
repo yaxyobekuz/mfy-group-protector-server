@@ -165,7 +165,7 @@ export async function reviewGroupReply(context: Context, answer: string): Promis
   if (offTopic(context, plain)) return hold(reasons.unrelated);
   if (!env.aiApiKey) return hold("Avtomatik tekshiruv mavjud emas", normalizeSpacingAndScriptTokens(raw, script));
 
-  const ai = new OpenAI({ apiKey: env.aiApiKey, baseURL: env.aiBaseUrl, timeout: 22_000, maxRetries: 0 });
+  const ai = new OpenAI({ apiKey: env.aiApiKey, baseURL: env.aiBaseUrl, timeout: 22_000, maxRetries: 1 });
   try {
     const completion = await ai.chat.completions.create({
       model: MODEL,
