@@ -54,6 +54,7 @@ export interface BotApprovalDecisionResult {
   ok: boolean;
   alreadyHandled?: boolean;
   statusLine: string;
+  autoApprovedCount?: number;
   actorName: string;
   decidedAt: string;
   panelUrl: string | null;
@@ -391,7 +392,7 @@ export class BotApprovalsService {
     telegramId: string;
     code: ApprovalCode;
     id: string;
-    action: "approve" | "reroute" | "return";
+    action: "approve" | "approve_shared" | "reroute" | "return";
     quickReasonIndex?: number;
     note?: string;
     messageId?: string;
@@ -498,19 +499,31 @@ export class BotApprovalsService {
           throw new ForbiddenException("Bu murojaat sizning hududingizda emas");
         }
 
-        if (input.action === "approve") {
-          await this.issues.resolve(
+        if (input.action === "approve" || input.action === "approve_shared") {
+          const allowForAllMfy = input.action === "approve_shared";
+          const resolved = await this.issues.resolve(
             input.id,
             {
               resolution: issue.replyDraft,
               approveDraft: issue.replyDraft,
               rejected: false,
+              allowForAllMfy,
             },
             scope,
           );
+          const autoApprovedCount =
+            resolved && typeof resolved === "object" && "autoApprovedCount" in resolved
+              ? Number((resolved as { autoApprovedCount?: number }).autoApprovedCount ?? 0)
+              : 0;
+          const statusLine = allowForAllMfy
+            ? `🌐 Tasdiqlandi + 24 soatga barcha MFY uchun ruxsat berildi${
+                autoApprovedCount > 0 ? ` (+${autoApprovedCount} ta o‘xshash javob ham yuborildi)` : ""
+              } · ${fullName} · ${nowLabel}`
+            : `✅ Javob tasdiqlandi va yuborildi · ${fullName} · ${nowLabel}`;
           return {
             ok: true,
-            statusLine: `✅ Javob tasdiqlandi va yuborildi · ${fullName} · ${nowLabel}`,
+            statusLine,
+            autoApprovedCount,
             actorName: fullName,
             decidedAt: nowLabel,
             panelUrl,

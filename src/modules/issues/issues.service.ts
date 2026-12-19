@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { reviewReply as reviewPrivateReply } from "./review";
 import { reportSelect, tally } from "../signals/incident";
-import { normalizeForRepeatCheck, reviewGroupReply } from "./group-reply";
+import { isRubberStampReply, normalizeForRepeatCheck, reviewGroupReply } from "./group-reply";
 import { invalidateAiLessonsCache, loadAiLessonsBlock } from "./ai-lessons.util";
 import { coachExecutorReply } from "./reply-coach";
-import { polishPublicComment } from "./reply-polish";
+import { hasSensitivePattern, polishPublicComment } from "./reply-polish";
+import {
+  checkSharedWhitelist,
+  isFileSharedWhitelisted,
+  registerSharedWhitelist,
+  textFingerprint,
+} from "./shared-reply.util";
 import { env } from "../../config/env.config";
 import { MAX_FILE_SIZE } from "../uploads/uploads.constants";
 import { UploadsService } from "../uploads/uploads.service";
@@ -1079,6 +1085,7 @@ export class IssuesService {
 
   async findDuplicateProof(issueId: string, sha256?: string | null): Promise<string | null> {
     if (!sha256) return null;
+    if (await isFileSharedWhitelisted(this.prisma, sha256)) return null;
     const current = await this.prisma.issue.findUnique({
       where: { id: issueId },
       select: { duplicateOfId: true },
@@ -1184,7 +1191,44 @@ export class IssuesService {
     return fallback ? { chatId: fallback, citizenId: issue.citizenId } : null;
   }
 
-  async resolve(id: string, dto: ResolveIssueDto, scope: ScopeContext) {
+  async listSharedApprovals(scope: ScopeContext) {
+    if (scope.role !== "admin" && scope.role !== "owner") {
+      throw new ForbiddenException("Faqat viloyat ma'muri (admin) ko‘ra oladi");
+    }
+    const now = new Date();
+    const items = await this.prisma.approvedSharedReply.findMany({
+      where: { expiresAt: { gt: now } },
+      orderBy: { createdAt: "desc" },
+      take: 60,
+      select: {
+        id: true,
+        kind: true,
+        preview: true,
+        allowWithoutProof: true,
+        sourceIssueId: true,
+        sourcePublicNo: true,
+        approvedByName: true,
+        createdAt: true,
+        expiresAt: true,
+      },
+    });
+    return { items };
+  }
+
+  async revokeSharedApproval(id: string, scope: ScopeContext) {
+    if (scope.role !== "admin" && scope.role !== "owner") {
+      throw new ForbiddenException("Faqat viloyat ma'muri (admin) bekor qila oladi");
+    }
+    await this.prisma.approvedSharedReply.deleteMany({ where: { id } });
+    return { ok: true, id };
+  }
+
+  async resolve(
+    id: string,
+    dto: ResolveIssueDto,
+    scope: ScopeContext,
+    extraSharedTexts: string[] = [],
+  ) {
     const issue = await this.loadForWrite(id, scope);
 
     if (CLOSED_STATUSES.includes(issue.status)) {
@@ -1220,6 +1264,15 @@ export class IssuesService {
         issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
           ? issue.sourceMeta.originalText
           : null;
+      const existingResAttachments = issue.attachments.filter((a) => a.purpose === "resolution");
+      const attachmentSummaries = [
+        ...existingResAttachments.map(
+          (a) => `${a.originalName?.trim() || "fayl"} (${a.kind})`,
+        ),
+        ...resolutionAttachmentRefs.map(
+          (r) => `${r.originalName?.trim() || "fayl"} (${r.kind})`,
+        ),
+      ];
       const lessonsBlock = await loadAiLessonsBlock(this.prisma, issue.categoryId);
       const review =
         issue.source === IssueSource.signal
@@ -1230,6 +1283,7 @@ export class IssuesService {
                 summary: issue.body,
                 original: typeof evidence === "string" ? evidence : "",
                 lessonsBlock,
+                attachments: attachmentSummaries,
               },
               resolutionText,
             )
@@ -1243,21 +1297,36 @@ export class IssuesService {
               resolutionText,
               issue.category.name,
               lessonsBlock,
+              attachmentSummaries,
             );
 
       const polishedText = review.text || resolutionText;
 
-      // Smart proof enforcement, AI auto-return, SHA-256 duplicate-proof check, and admin escalation for non-admins.
+      // Smart proof enforcement, 24h admin shared-reply whitelist, AI auto-return, SHA-256 duplicate-proof check, and admin escalation for non-admins.
       let holdReason: string | null = null;
       if (!isAdminOrOwner) {
-        const existingResAttachments = issue.attachments.filter((a) => a.purpose === "resolution");
         const totalResProofs = existingResAttachments.length + resolutionAttachmentRefs.length;
+        const allResFileHashes = [
+          ...existingResAttachments.map((a) => a.sha256),
+          ...resolutionAttachmentRefs.map((r) => r.sha256),
+        ];
+        const shared = await checkSharedWhitelist(this.prisma, {
+          rawText: rawResolution,
+          polishedText,
+          fileHashes: allResFileHashes,
+        });
+        const sensitiveDetected = hasSensitivePattern(rawResolution);
+        const sharedFileWithRealText =
+          shared.hasApprovedFile && !isRubberStampReply(rawResolution);
+        const bypassAiReturnAndRepeat =
+          !sensitiveDetected && (shared.textApproved || sharedFileWithRealText);
 
         const hasPriorDisputeCount = await this.prisma.issueComment.count({
           where: {
             issueId: id,
             OR: [
               { body: { contains: "Admin qayta ochdi" } },
+              { body: { contains: "Admin qayta ijroga qaytardi" } },
               { body: { contains: "Fuqaro muammo hal bo‘lmaganini bildirdi" } },
             ],
           },
@@ -1280,11 +1349,14 @@ export class IssuesService {
               "Bajarilgan ish yoki rasmiy natija bo‘yicha tasdiqlovchi dalil (foto, video yoki PDF) kerak",
           );
         }
+        const proofExemptBySharedNotice =
+          shared.textApproved && shared.textAllowsWithoutProof && staticReq.mode !== "always";
         const proofRequired =
-          staticReq.mode === "always" || (staticReq.mode === "smart" && proofReasons.length > 0);
+          !proofExemptBySharedNotice &&
+          (staticReq.mode === "always" || (staticReq.mode === "smart" && proofReasons.length > 0));
 
         // 1) AI auto-return for vague, incomplete, undated, or off-topic replies (first 2 attempts never clog admin queue or Izohlar!)
-        if (review.autoReturn && !dto.coachGenerated) {
+        if (review.autoReturn && !dto.coachGenerated && !bypassAiReturnAndRepeat) {
           const baseGuidance =
             review.returnGuidance ||
             review.reason ||
@@ -1345,9 +1417,10 @@ export class IssuesService {
           }
         }
 
-        // 3) SHA-256 duplicate-proof check (prevents reusing an old photo/PDF across unrelated appeals).
+        // 3) SHA-256 duplicate-proof check (skips files whitelisted by provincial admin for 24h).
         if (!holdReason && resolutionAttachmentRefs.length > 0) {
           for (const ref of resolutionAttachmentRefs) {
+            if (ref.sha256 && shared.approvedFileHashes.has(ref.sha256)) continue;
             const dupPublicNo = await this.findDuplicateProof(id, ref.sha256);
             if (dupPublicNo) {
               holdReason = `Takroriy dalil fayli: ushbu fayl avval ${dupPublicNo} murojaatida ishlatilgan — admin tekshiruvi kerak`;
@@ -1356,10 +1429,10 @@ export class IssuesService {
           }
         }
 
-        if (!holdReason && review.reason && !dto.coachGenerated) {
+        if (!holdReason && review.reason && !dto.coachGenerated && !bypassAiReturnAndRepeat) {
           holdReason = review.reason;
         }
-        if (!holdReason) {
+        if (!holdReason && !bypassAiReturnAndRepeat) {
           const normKey = normalizeForRepeatCheck(rawResolution);
           if (normKey.length >= 12) {
             const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -1731,6 +1804,100 @@ export class IssuesService {
       void this.maybeSendCombinedGroupReply(issue.signalGroupKey, false).catch(() => undefined);
     }
 
+    // 24-hour province-wide whitelist + auto-approve matching pending held replies in /approvals
+    if (isAdminOrOwner && !dto.rejected && dto.allowForAllMfy) {
+      const adminUser = await this.prisma.user.findUnique({
+        where: { id: scope.userId },
+        select: { firstName: true, lastName: true, username: true },
+      });
+      const adminUserName =
+        [adminUser?.firstName, adminUser?.lastName].filter(Boolean).join(" ").trim() ||
+        adminUser?.username ||
+        "Admin";
+
+      const allResAtts = await this.prisma.issueAttachment.findMany({
+        where: { issueId: id, purpose: "resolution" },
+        select: { sha256: true, originalName: true, kind: true },
+      });
+
+      const registered = await registerSharedWhitelist(this.prisma, {
+        adminUserId: scope.userId,
+        adminUserName,
+        sourceIssueId: id,
+        sourcePublicNo: updated.publicNo,
+        texts: [issue.replyDraft, resolutionText, ...extraSharedTexts],
+        files: allResAtts,
+        allowWithoutProof: allResAtts.length === 0,
+      });
+
+      this.logger.log(
+        `[AUDIT] issue.shared_reply_whitelisted issueId=${id} publicNo=${updated.publicNo} admin=${scope.userId} texts=${registered.textFingerprints.size} files=${registered.fileHashes.size} expiresAt=${registered.expiresAt.toISOString()}`,
+      );
+
+      const autoApprovedPublicNos: string[] = [];
+      if (registered.textFingerprints.size > 0 || registered.fileHashes.size > 0) {
+        const pendingScopeClause = mahallaScopeWhere(scope, {
+          includeUnassigned: isProvinceWide(scope),
+        }) as Prisma.IssueWhereInput;
+        const pendingRows = await this.prisma.issue.findMany({
+          where: {
+            id: { not: id },
+            status: { notIn: CLOSED_STATUSES },
+            replyDraft: { not: null },
+            ...pendingScopeClause,
+          },
+          orderBy: { updatedAt: "asc" },
+          take: 100,
+          select: {
+            id: true,
+            publicNo: true,
+            replyDraft: true,
+            attachments: {
+              where: { purpose: "resolution" },
+              select: { sha256: true },
+            },
+          },
+        });
+
+        for (const pending of pendingRows) {
+          if (!pending.replyDraft) continue;
+          const pendingFp = textFingerprint(pending.replyDraft);
+          const matchedByText = Boolean(pendingFp && registered.textFingerprints.has(pendingFp));
+          const matchedByFile = pending.attachments.some(
+            (a) => Boolean(a.sha256 && registered.fileHashes.has(a.sha256)),
+          );
+          if (!matchedByText && !matchedByFile) continue;
+
+          try {
+            // If matched by identical text and admin polished/edited it, use admin's clean resolutionText;
+            // if matched only by shared schedule file (different MFY-specific text), preserve that MFY's draft.
+            const targetResolution = matchedByText ? resolutionText : pending.replyDraft;
+            await this.resolve(
+              pending.id,
+              {
+                resolution: targetResolution,
+                approveDraft: pending.replyDraft,
+                rejected: false,
+              },
+              scope,
+            );
+            autoApprovedPublicNos.push(pending.publicNo);
+          } catch (err) {
+            this.logger.warn(
+              `Auto-approve pending shared reply failed (${pending.publicNo}): ${(err as Error).message}`,
+            );
+          }
+        }
+      }
+
+      return {
+        ...updated,
+        sharedAllowedUntil: registered.expiresAt.toISOString(),
+        autoApprovedCount: autoApprovedPublicNos.length,
+        autoApprovedPublicNos,
+      };
+    }
+
     return updated;
   }
 
@@ -2046,7 +2213,12 @@ export class IssuesService {
     );
 
     // Resolve directly as admin (delivers to group + citizen bot chat + clears aiReturned* fields)
-    return this.resolve(id, { resolution: finalResolution }, scope);
+    return this.resolve(
+      id,
+      { resolution: finalResolution, allowForAllMfy: dto.allowForAllMfy },
+      scope,
+      [issue.aiReturnedDraft],
+    );
   }
 
   async confirmAiReturned(id: string, dto: ConfirmAiReturnDto, scope: ScopeContext) {

@@ -20,6 +20,7 @@ type Context = {
   summary: string;
   original: string;
   lessonsBlock?: string;
+  attachments?: string[];
 };
 
 export type ReplyReviewResult = {
@@ -42,6 +43,7 @@ const BASE_INSTRUCTIONS = [
   "  • Rejadagi ish / grafik / cheklov bo‘yicha aniq kun, sana, vaqt YOKI aniq interval ko‘rsatilgan bo‘lsa (masalan: «21-dekabr soat 09:00–12:00 da», «Har 1 soat 30 daqiqada navbat bilan», «14-dekabr kuni yurilgan, navbat sabab kechikish bo‘lgan»).",
   "  • Tashkilot aniq texnik holatni tushuntirib javob bergan bo‘lsa (masalan: «Hozirda tuman elektr tarmog‘ida cheklov yo‘q, 110 kV tarmoqda uzilish bo‘lmasa uzilish bo‘lmaydi», «Yuqori kuchlanishli liniyada avariya bo‘lgan, brigada ishlamoqda»).",
   "  • Fuqaro xabarida manzil/ko‘cha/tafsilot yetishmagani uchun mas’ul xushmuomala tarzda aniq manzil va dispetcher telefonini so‘rab/berib javob bergan bo‘lsa.",
+  "  • Mas’ul rasmiy jadval/grafik, xat, dalolatnoma yoki foto/PDF fayl biriktirgan bo‘lsa (ilova_fayllar bo‘sh bo‘lmasa) va javobda shu ilovaga tayanib tushuntirgan bo‘lsa — aniq soat/sana fayl ichida bo‘lishi mumkin, incomplete deb qaytarma!",
   "- incomplete — FAQAT haqiqatan bo‘sh, mujmal, vaqtsiz quruq va’da yoki mazmunsiz javoblar uchun:",
   "  • Bo‘sh shablonlar: «Qabul qilindi», «Hal qilindi», «Bajarildi», «Nosozlik bartaraf etildi», «Murojaatingiz uchun rahmat», «Ko‘rib chiqiladi», «Chora ko‘riladi», «Ish olib borilmoqda», «Mutaxassisga ma’lumot berildi».",
   "  • Aniq kun/sana/soat/intervalsiz quruq va’da: «tez orada yonadi», «grafik bo‘yicha olib ketiladi» (qaysi kun/soatligi yo‘q!), «elektr cheklov uchun o‘chdi» (qachon yonishi yoki intervali yo‘q!).",
@@ -237,6 +239,7 @@ export async function reviewGroupReply(context: Context, answer: string): Promis
             asl_xabar: clip(context.original, 3500),
             mazmun: clip(context.summary, 1500),
             javob: raw,
+            ...(context.attachments?.length ? { ilova_fayllar: context.attachments } : {}),
           }),
         },
       ],

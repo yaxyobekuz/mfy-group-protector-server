@@ -278,6 +278,7 @@ export function renderReplyApprovalCard(input: {
 
   const buttons: TelegramInlineButton[][] = [
     [{ text: "✅ Tasdiqlash va yuborish", callback_data: `ap:ok:p:${input.id}` }],
+    [{ text: "🌐 Tasdiqlash + Barcha MFY (24 soat)", callback_data: `ap:sa:${input.id}` }],
     [{ text: "↩️ Ijrochiga qaytarish", callback_data: `ap:rt:p:${input.id}` }],
   ];
   if (input.attachmentCount > 0) {

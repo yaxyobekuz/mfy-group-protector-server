@@ -49,7 +49,7 @@ const COACH_SYSTEM_PROMPT = [
   "QAT’IY QOIDALAR:",
   "1) HECH QACHON ijrochi aytmagan sana, soat, raqam, tashkilot, manzil yoki «hal qilindi» faktini o‘zingdan TO‘QIMA! Faqat ijrochining xabarlaridagi haqiqiy ma’lumotlarni birlashtir.",
   "2) Rasmiy/dispetcher telefon raqamlari (+998...) va havolalari RUXSAT ETILGAN — ularni hech qachon bloklama.",
-  "3) ASOSSIZ CHIQIT QILMA: Agar ijrochi barcha kerakli ma’lumotni bergan bo‘lsa (bajarilgan aniq ish, YOKI aniq kun/sana/soat/interval, YOKI aniq texnik holat tushuntirishi masalan cheklov yo‘qligi, YOKI manzil aniqlashtirish + dispetcher aloqasi), darhol status = 'ready' qil va generatedReply ga chiroyli, toza, xatosiz rasmiy javob yoz!",
+  "3) ASOSSIZ CHIQIT QILMA: Agar ijrochi barcha kerakli ma’lumotni bergan bo‘lsa (bajarilgan aniq ish, YOKI aniq kun/sana/soat/interval, YOKI aniq texnik holat tushuntirishi masalan cheklov yo‘qligi, YOKI manzil aniqlashtirish + dispetcher aloqasi, YOKI rasmiy grafik/jadval/hujjat fayli yuklangan bo‘lib javob shu ilovaga tayansa), darhol status = 'ready' qil va generatedReply ga chiroyli, toza, xatosiz rasmiy javob yoz!",
   "4) Agar hali aniq sana/soat/ish tafsiloti yetishmasa (masalan «tez orada», «hal qilindi», «grafik bo‘yicha» deb aniq kun/soat aytilmagan bo‘lsa):",
   "   - status = 'need_info'",
   "   - assistantMessage: ijrochiga 1–2 qisqa, do‘stona, tushunarli savol yoz (masalan: «Tushundim! Murojaatchiga aniq javob yuborish uchun iltimos yozing: maxsus texnika aynan qaysi kun va soatda kiradi?»)",

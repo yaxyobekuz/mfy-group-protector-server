@@ -132,6 +132,15 @@ export class ResolveIssueDto {
   @IsOptional()
   @IsBoolean()
   coachGenerated?: boolean;
+
+  /**
+   * Faqat viloyat admini/egasi uchun: shu javob matni va biriktirilgan fayllarga
+   * 24 soat davomida barcha MFYlar bo'yicha avtomatik ruxsat berish va navbatdagi
+   * o'xshash javoblarni ham darhol tasdiqlab yuborish.
+   */
+  @IsOptional()
+  @IsBoolean()
+  allowForAllMfy?: boolean;
 }
 
 export class CoachReplyDto {
@@ -156,6 +165,10 @@ export class ApproveAiReturnedDto {
   @IsString()
   @MaxLength(500)
   adminNote?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  allowForAllMfy?: boolean;
 }
 
 export class ConfirmAiReturnDto {

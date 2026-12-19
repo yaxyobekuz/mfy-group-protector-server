@@ -2401,3 +2401,29 @@ model SystemBugReport {
   @@index([createdAt(sort: Desc)])
   @@map("system_bug_reports")
 }
+
+/// 24-hour province-wide whitelist approved by provincial admin for shared official
+/// reply texts or shared proof files (e.g. electricity outage schedule, 110 kV outage notice).
+/// Once approved, both pending queued replies and new replies with the same text/file
+/// pass automatically for 24 hours without clogging the admin approval queue.
+model ApprovedSharedReply {
+  id                String   @id @default(cuid())
+  /// "text" | "file"
+  kind              String
+  /// kind="text" -> sha256(normalizeForRepeatCheck(text)); kind="file" -> attachment sha256
+  fingerprint       String
+  /// Human-readable snippet or filename for audit & admin management list
+  preview           String
+  /// For "text": whether the approved source reply had no proof attachments
+  allowWithoutProof Boolean  @default(false) @map("allow_without_proof")
+  sourceIssueId     String?  @map("source_issue_id")
+  sourcePublicNo    String?  @map("source_public_no")
+  approvedById      String   @map("approved_by_id")
+  approvedByName    String   @map("approved_by_name")
+  createdAt         DateTime @default(now()) @map("created_at")
+  expiresAt         DateTime @map("expires_at")
+
+  @@unique([kind, fingerprint])
+  @@index([expiresAt])
+  @@map("approved_shared_replies")
+}

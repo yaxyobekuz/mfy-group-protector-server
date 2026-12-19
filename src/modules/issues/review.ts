@@ -22,7 +22,7 @@ const PROMPT = [
   "MUHIM QOIDA — ASOSSIZ QAYTARMA! Tashkilotlarning rasmiy telefon raqamlari (+998...), dispetcher raqamlari va havolalari RUXSAT ETILGAN.",
   "1) TEXT — mas’ulning javobini BARCHA imlo, tinish belgisi, harf, grammatika va uslub xatolaridan tozalab, aniq, ravon va xushmuomala rasmiy ko‘rinishga keltir.",
   "MUHIM: Asl ma’no, ism, sana, raqam, telefon, inkor, taxmin, manzil, bajarilgan ish va reja o‘rtasidagi farqni AYNAN SAQLA. Yangi fakt yoki «hal qilindi» qo‘shma.",
-  "2) SAFE — tahrirdan OLDINGI asl javob aniq va yetarli bo‘lsa true: (a) aniq bajarilgan ish natijasi, (b) aniq kun/sana/soat yoki interval ko‘rsatilgan reja/grafik, (c) aniq texnik holat tushuntirishi (masalan cheklov yo‘qligi yoki sababi), yoki (d) manzil/hujjat aniqlashtirish va dispetcher aloqasi.",
+  "2) SAFE — tahrirdan OLDINGI asl javob aniq va yetarli bo‘lsa true: (a) aniq bajarilgan ish natijasi, (b) aniq kun/sana/soat yoki interval ko‘rsatilgan reja/grafik, (c) aniq texnik holat tushuntirishi (masalan cheklov yo‘qligi yoki sababi), (d) manzil/hujjat aniqlashtirish va dispetcher aloqasi, yoki (e) rasmiy grafik/jadval/hujjat fayli biriktirilgan (ilova_fayllar mavjud) va javob shu ilovaga tayanib yozilgan bo‘lsa.",
   "FAQAT haqiqatan bo‘sh shablonlar («Qabul qilindi», «Hal qilindi», «Bajarildi», «Ko‘rib chiqiladi», «Murojaatingiz uchun rahmat», «Mutaxassisga yetkazildi»), aniq kun/soatsiz quruq va’dalar («tez orada», «grafik bo‘yicha»), faqat telefon raqami yoki mavzuga aloqasiz javoblarda safe = false va returnGuidance ga ijrochiga 1–2 qisqa jumlada nima yetishmayotganini yoz.",
   "3) PROOF_NEEDED — murojaat va javobda joyida bajarilgan jismoniy ish, ta’mirlash, tozalash, chiqindi olib chiqish, avariya bartarafi, kommunikatsiya ulanishi yoki rasmiy hujjat/dalolatnoma/xat/yordam natijasi bajarildi deb ko‘rsatilgan bo‘lsa true (va proofReason ga qisqa o‘zbekcha sabab yoz). Umumiy tushuntirish, manzil so‘rash yoki reja/cheklov ma’lumoti bo‘lsa false.",
 ].join("\n");
@@ -32,6 +32,7 @@ export async function reviewReply(
   answer: string,
   categoryName = "",
   lessonsBlock = "",
+  attachments: string[] = [],
 ): Promise<ReplyReviewResult> {
   const raw = answer.trim();
   const script = detectReplyScript(raw);
@@ -87,7 +88,12 @@ export async function reviewReply(
         { role: "system", content: systemPrompt },
         {
           role: "user",
-          content: JSON.stringify({ yonalish: categoryName, murojaat: body.slice(0, 2500), javob: raw }),
+          content: JSON.stringify({
+            yonalish: categoryName,
+            murojaat: body.slice(0, 2500),
+            javob: raw,
+            ...(attachments.length ? { ilova_fayllar: attachments } : {}),
+          }),
         },
       ],
       response_format: {

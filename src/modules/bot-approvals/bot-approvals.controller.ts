@@ -19,8 +19,8 @@ class BotApprovalDecideDto {
   id!: string;
 
   @IsString()
-  @IsIn(["approve", "reroute", "return"])
-  action!: "approve" | "reroute" | "return";
+  @IsIn(["approve", "approve_shared", "reroute", "return"])
+  action!: "approve" | "approve_shared" | "reroute" | "return";
 
   @IsOptional()
   @Type(() => Number)

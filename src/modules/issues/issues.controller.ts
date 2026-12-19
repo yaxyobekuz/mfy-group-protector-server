@@ -94,6 +94,18 @@ export class IssuesController {
     return this.issues.getStats(toScope(user), query);
   }
 
+  @Get("shared-approvals")
+  @RequirePermissions("issues.resolve")
+  listSharedApprovals(@CurrentUser() user: RequestUser) {
+    return this.issues.listSharedApprovals(toScope(user));
+  }
+
+  @Delete("shared-approvals/:id")
+  @RequirePermissions("issues.resolve")
+  revokeSharedApproval(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.issues.revokeSharedApproval(id, toScope(user));
+  }
+
   // ── IJROCHI QOIDALARI ────────────────────────────────────────────
   //
   // ⚠️ `:id` DAN OLDIN TURADI. NestJS yo'llarni E'LON TARTIBIDA
