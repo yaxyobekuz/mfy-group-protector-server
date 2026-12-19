@@ -325,11 +325,16 @@ export class GroupsService {
    * Bu bitta indeksli o'qish (`chat_id` — PK).
    */
   async captureMessage(dto: CaptureMessageDto) {
-    const text = dto.text?.trim();
-    // ⚠️ MATN BO'LMASA YOZILMAYDI: stiker, rasm, ovozli xabar va
-    // xizmat xabarlari (kirdi/chiqdi) tahlilga hech narsa bermaydi,
-    // lekin navbatni va AI hisobini shishirardi.
-    if (!text) return { skipped: "no-text" as const };
+    const text = dto.text?.trim() ?? "";
+    const voiceFileId = dto.voiceFileId?.trim() || null;
+    const voiceDuration = typeof dto.voiceDuration === "number" ? dto.voiceDuration : null;
+    const isVoice = Boolean(voiceFileId);
+
+    // Filter out empty messages and ultra-short (<3s) or overly long (>180s) voice clips
+    if (!text && !isVoice) return { skipped: "no-text" as const };
+    if (isVoice && !text && (voiceDuration !== null && (voiceDuration < 3 || voiceDuration > 180))) {
+      return { skipped: "voice-duration" as const };
+    }
 
     const group = await this.prisma.telegramGroup.findUnique({
       where: { chatId: dto.chatId },
@@ -363,12 +368,20 @@ export class GroupsService {
         text: cleanText,
         replyToText: dto.replyToText?.trim().slice(0, MAX_TEXT) || null,
         replyToMessageId: cleanReplyToMessageId,
+        ...(isVoice
+          ? {
+              mediaType: "voice",
+              mediaFileId: voiceFileId,
+              mediaDuration: voiceDuration,
+              sttStatus: "pending",
+            }
+          : {}),
         // ⚠️ Telegram `date` — SONIYADA, millisekundda emas.
         sentAt: sentAtDate,
       },
     });
 
-    if (!existing && dto.senderTgId && isUsefulContinuation(cleanText)) {
+    if (!existing && cleanText && dto.senderTgId && isUsefulContinuation(cleanText)) {
       const windowStart = new Date(sentAtDate.getTime() - 15 * 60 * 1000);
       const recentSignal = await this.prisma.groupSignal.findFirst({
         where: {

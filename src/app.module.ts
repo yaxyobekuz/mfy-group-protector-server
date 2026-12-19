@@ -37,6 +37,8 @@ import { BroadcastsModule } from "./modules/broadcasts/broadcasts.module";
 import { BotApprovalsModule } from "./modules/bot-approvals/bot-approvals.module";
 import { CitizensModule } from "./modules/citizens/citizens.module";
 import { BugReportsModule } from "./modules/bug-reports/bug-reports.module";
+import { SttModule } from "./modules/stt/stt.module";
+import { UnrestModule } from "./modules/unrest/unrest.module";
 import { HealthModule } from "./modules/health/health.module";
 import { LegalModule } from "./modules/legal/legal.module";
 
@@ -78,6 +80,8 @@ import { LegalModule } from "./modules/legal/legal.module";
     BroadcastsModule,
     BotApprovalsModule,
     BugReportsModule,
+    SttModule,
+    UnrestModule,
     // Ommaviy sahifalar (`/privacy`, `/terms`, `/delete-account`) va
     // monitoring (`/api/health`) — ikkisi ham `@Public()`.
     LegalModule,

@@ -80,7 +80,10 @@ export class CaptureMessageDto {
    * holda cheksiz matn yuborish mumkin bo'lardi va u xotiraga
    * tushgandan KEYIN kesilardi.
    */
-  @IsString() @MaxLength(4096) text!: string;
+  @IsOptional() @IsString() @MaxLength(4096) text?: string;
+
+  @IsOptional() @IsString() @MaxLength(256) voiceFileId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) voiceDuration?: number;
 
   @IsOptional() @IsString() @MaxLength(4096) replyToText?: string;
   @IsOptional() @IsString() @MaxLength(64) replyToMessageId?: string;

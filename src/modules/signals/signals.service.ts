@@ -16,6 +16,8 @@
  * o'tadi (`attach`).
  */
 
+import { unlink } from "node:fs/promises";
+import { basename, join } from "node:path";
 import {
   BadRequestException,
   ConflictException,
@@ -56,6 +58,7 @@ import {
   serviceFailure,
   topicKey,
 } from "./ai/signal-noise.filter";
+import { UPLOADS_DIR } from "../uploads/uploads.constants";
 import { truncate } from "../../common/text.util";
 import type { AttachSignalDto, DuplicateSignalDto, ApproveRerouteSignalDto, DismissSignalDto, ListSignalsQuery } from "./dto/signals.dto";
 
@@ -132,7 +135,11 @@ export class SignalsService {
     }
 
     const pending = await this.prisma.groupMessage.findMany({
-      where: { analyzedAt: null },
+      where: {
+        analyzedAt: null,
+        text: { not: "" },
+        OR: [{ sttStatus: null }, { sttStatus: "done" }],
+      },
       orderBy: { sentAt: "asc" },
       take: config.aiMaxMessagesPerRun,
     });
@@ -529,6 +536,8 @@ export class SignalsService {
                   senderUsername: enriched.senderUsername,
                   senderPhone: enriched.senderPhone,
                   originalText: enriched.originalText,
+                  audioPath: sourceMsg?.mediaPath ?? null,
+                  audioDuration: sourceMsg?.mediaDuration ?? null,
                   sentAt: signal.sentAt,
                   messageCount: 1,
                   model: result.model,
@@ -655,6 +664,33 @@ export class SignalsService {
   async sweep(): Promise<{ deleted: number }> {
     const config = await this.settings.get();
     const cutoff = new Date(Date.now() - config.messageRetentionHours * MS_PER_HOUR);
+
+    // Clean up temporary voice audio files that were NOT promoted to any GroupSignal or UnrestAlert
+    const staleVoiceRows = await this.prisma.groupMessage.findMany({
+      where: {
+        analyzedAt: { not: null, lt: cutoff },
+        mediaPath: { not: null },
+      },
+      select: { mediaPath: true },
+      take: 500,
+    });
+    const candidateAudioPaths = Array.from(
+      new Set(staleVoiceRows.map((r) => r.mediaPath).filter((p): p is string => Boolean(p))),
+    );
+    if (candidateAudioPaths.length > 0) {
+      const referencedSignals = await this.prisma.groupSignal.findMany({
+        where: { audioPath: { in: candidateAudioPaths } },
+        select: { audioPath: true },
+      });
+      const keepSet = new Set(referencedSignals.map((r) => r.audioPath).filter(Boolean));
+      for (const relPath of candidateAudioPaths) {
+        if (keepSet.has(relPath)) continue;
+        const name = basename(relPath);
+        if (name.startsWith("voice-") && name.endsWith(".ogg")) {
+          await unlink(join(UPLOADS_DIR, name)).catch(() => undefined);
+        }
+      }
+    }
 
     const { count } = await this.prisma.groupMessage.deleteMany({
       where: { analyzedAt: { not: null, lt: cutoff } },
@@ -861,6 +897,8 @@ export class SignalsService {
       senderUsername: signal.senderUsername,
       senderPhone: signal.senderPhone,
       originalText: signal.originalText,
+      audioPath: signal.audioPath ?? null,
+      audioDuration: signal.audioDuration ?? null,
       sentAt: signal.sentAt,
       messageCount: signal.messageCount,
       mass:tally(signal.reports),
@@ -1090,6 +1128,8 @@ export class SignalsService {
               severity: signal.severity,
               summary: signal.summary,
               originalText: signal.originalText,
+              audioPath: signal.audioPath,
+              audioDuration: signal.audioDuration,
               categoryId,
               status: SignalStatus.new,
               senderTgId: signal.senderTgId,
@@ -1128,6 +1168,9 @@ export class SignalsService {
             senderUsername: signal.senderUsername,
             senderPhone: signal.senderPhone,
             originalText: signal.originalText ?? signal.summary,
+            ...(signal.audioPath
+              ? { audioPath: signal.audioPath, audioDuration: signal.audioDuration ?? null }
+              : {}),
             sentAt: signal.sentAt?.toISOString() ?? null,
             messageLink: link,
             model: signal.model,
@@ -1290,6 +1333,9 @@ export class SignalsService {
           senderUsername: signal.senderUsername,
           senderPhone: signal.senderPhone,
           originalText: signal.originalText ?? signal.summary,
+          ...(signal.audioPath
+            ? { audioPath: signal.audioPath, audioDuration: signal.audioDuration ?? null }
+            : {}),
           sentAt: signal.sentAt?.toISOString() ?? null,
           messageLink: link,
           model: signal.model,

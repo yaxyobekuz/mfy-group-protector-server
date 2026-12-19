@@ -497,6 +497,14 @@ model GroupMessage {
   /// ma'nosiz, javob bo'lgani bilan ma'noli — model shuni ko'radi.
   replyToText String? @map("reply_to_text")
 
+  /// Ovozli xabar metama'lumotlari (rasmiy MFY guruhlaridan).
+  mediaType     String? @map("media_type")
+  mediaFileId   String? @map("media_file_id")
+  mediaDuration Int?    @map("media_duration")
+  mediaPath     String? @map("media_path")
+  /// "pending" | "done" | "skipped" | "failed" (oddiy matn uchun null).
+  sttStatus     String? @map("stt_status")
+
   sentAt DateTime @map("sent_at")
 
   /// ⚠️ NULL = navbatda. AI yiqilsa bu ustun QO'YILMAYDI va xabar
@@ -513,6 +521,7 @@ model GroupMessage {
   /// bo'lib, AI bir gapni ikki marta ko'rardi.
   @@unique([chatId, messageId])
   @@index([analyzedAt, sentAt])
+  @@index([sttStatus, sentAt])
   @@map("group_messages")
 }
 
@@ -623,6 +632,8 @@ model GroupSignal {
   senderUsername String? @map("sender_username")
   senderPhone    String? @map("sender_phone")
   originalText   String? @map("original_text")
+  audioPath      String? @map("audio_path")
+  audioDuration  Int?    @map("audio_duration")
   sentAt     DateTime? @map("sent_at")
 
   /// AI nechta xabarni ko'rib shu xulosaga kelgan — qamrov.
@@ -2426,4 +2437,45 @@ model ApprovedSharedReply {
   @@unique([kind, fingerprint])
   @@index([expiresAt])
   @@map("approved_shared_replies")
+}
+
+/// Social unrest / collective protest early-warning radar alert (visible ONLY to provincial admins).
+model UnrestAlert {
+  id                String    @id @default(cuid())
+  chatId            String    @map("chat_id")
+  groupTitle        String    @map("group_title")
+  groupUsername     String?   @map("group_username")
+  districtId        String?   @map("district_id")
+  districtName      String?   @map("district_name")
+  mahallaId         String?   @map("mahalla_id")
+  mahallaName       String?   @map("mahalla_name")
+  chairmanName      String?   @map("chairman_name")
+  chairmanPhone     String?   @map("chairman_phone")
+  /// "watch" | "high" | "critical"
+  riskLevel         String    @map("risk_level")
+  /// "new" | "in_review" | "resolved" | "false_positive"
+  status            String    @default("new")
+  title             String
+  summary           String
+  rootCause         String?   @map("root_cause")
+  plannedWhen       String?   @map("planned_when")
+  plannedWhere      String?   @map("planned_where")
+  participantCount  Int       @default(1) @map("participant_count")
+  messageCount      Int       @default(1) @map("message_count")
+  triggerMessageIds String[]  @default([]) @map("trigger_message_ids")
+  /// Permanent snapshot of up to 20 key messages (survives 24h group_messages sweep!)
+  snapshotMessages  Json      @default("[]") @map("snapshot_messages")
+  adminNote         String?   @map("admin_note")
+  handledById       String?   @map("handled_by_id")
+  handledByName     String?   @map("handled_by_name")
+  handledAt         DateTime? @map("handled_at")
+  alertSentAt       DateTime? @map("alert_sent_at")
+  lastActivityAt    DateTime  @default(now()) @map("last_activity_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, riskLevel, createdAt(sort: Desc)])
+  @@index([chatId, status, createdAt(sort: Desc)])
+  @@index([districtId, status])
+  @@map("unrest_alerts")
 }
