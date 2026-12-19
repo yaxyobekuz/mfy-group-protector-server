@@ -1014,8 +1014,10 @@ export class IssuesService {
         purpose: "resolution",
         issueId: { notIn: excludeIssueIds },
         issue: {
-          duplicateOfId: { not: issueId },
-          ...(current?.duplicateOfId ? { NOT: { duplicateOfId: current.duplicateOfId } } : {}),
+          OR: [
+            { duplicateOfId: null },
+            { duplicateOfId: { notIn: excludeIssueIds } },
+          ],
         },
       },
       orderBy: { createdAt: "desc" },
