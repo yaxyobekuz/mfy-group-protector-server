@@ -975,6 +975,13 @@ model Issue {
   /// Guruh yoki bot murojaati bo'yicha fuqaroning shaxsiy bot chatiga javob yetkazilgan vaqt.
   botNotifiedAt       DateTime? @map("bot_notified_at")
 
+  /// AI tomonidan ijrochiga to'ldirish uchun qaytarilgan oxirgi javob (admin nazorati va AI o'rganishi uchun).
+  aiReturnedDraft     String?   @map("ai_returned_draft")
+  aiReturnReason      String?   @map("ai_return_reason")
+  aiReturnCount       Int       @default(0) @map("ai_return_count")
+  aiReturnedAt        DateTime? @map("ai_returned_at")
+  aiReturnedByUserId  String?   @map("ai_returned_by_user_id")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -1006,6 +1013,7 @@ model Issue {
   @@index([source, occurredAt])
   @@index([rejectPending])
   @@index([citizenVerifyStatus])
+  @@index([aiReturnedAt])
   @@map("issues")
 }
 
@@ -2338,4 +2346,27 @@ model ApprovalBotMessage {
   @@index([kind, itemId])
   @@index([createdAt])
   @@map("approval_bot_messages")
+}
+
+/// AI self-learning feedback log: when provincial admin overrides an AI rejection
+/// (approves what AI flagged) or confirms AI was right, recent real examples are
+/// injected into future AI evaluations so the model adapts automatically.
+model AiReplyLesson {
+  id            String   @id @default(cuid())
+  categoryId    String?  @map("category_id")
+  categoryName  String   @map("category_name")
+  issueId       String?  @map("issue_id")
+  issuePublicNo String?  @map("issue_public_no")
+  appealSnippet String   @map("appeal_snippet")
+  executorReply String   @map("executor_reply")
+  aiReason      String   @map("ai_reason")
+  /// "approved_override" (AI was too strict — reply WAS valid) | "confirmed_return" (AI was right).
+  adminAction   String   @map("admin_action")
+  adminNote     String?  @map("admin_note")
+  adminUserId   String?  @map("admin_user_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([categoryId, createdAt(sort: Desc)])
+  @@index([adminAction, createdAt(sort: Desc)])
+  @@map("ai_reply_lessons")
 }

@@ -36,7 +36,7 @@ import { AssignmentRulesService } from "./assignment-rules.service";
 import { CategoriesService } from "./categories.service";
 import { IssuesService } from "./issues.service";
 import {
-  AddCommentDto, CitizenReplyDto, CitizenVerifyDto, OpenThreadDto,
+  AddCommentDto, ApproveAiReturnedDto, CitizenReplyDto, CitizenVerifyDto, CoachReplyDto, ConfirmAiReturnDto, OpenThreadDto,
   AssignIssueDto,
   CreateCategoryDto,
   CreateIssueDto, DistributeIssueDto,
@@ -193,6 +193,39 @@ export class IssuesController {
     const saved = await this.uploads.save(file, ["photo", "video", "document"]);
     const duplicateOfPublicNo = await this.issues.findDuplicateProof(id, saved.sha256);
     return { ...saved, duplicateOfPublicNo };
+  }
+
+  @Post(":id/reply-coach")
+  @RequirePermissions("issues.resolve")
+  @HttpCode(200)
+  coachReply(
+    @Param("id") id: string,
+    @Body() dto: CoachReplyDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.issues.coachReply(id, dto, toScope(user));
+  }
+
+  @Post(":id/ai-return/approve")
+  @RequirePermissions("issues.resolve")
+  @HttpCode(200)
+  approveAiReturned(
+    @Param("id") id: string,
+    @Body() dto: ApproveAiReturnedDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.issues.approveAiReturned(id, dto, toScope(user));
+  }
+
+  @Post(":id/ai-return/confirm")
+  @RequirePermissions("issues.resolve")
+  @HttpCode(200)
+  confirmAiReturned(
+    @Param("id") id: string,
+    @Body() dto: ConfirmAiReturnDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.issues.confirmAiReturned(id, dto, toScope(user));
   }
 
   @Patch(":id/resolve")

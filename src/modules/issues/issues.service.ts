@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { reviewReply as reviewPrivateReply } from "./review";
 import { reportSelect, tally } from "../signals/incident";
 import { normalizeForRepeatCheck, reviewGroupReply } from "./group-reply";
+import { invalidateAiLessonsCache, loadAiLessonsBlock } from "./ai-lessons.util";
+import { coachExecutorReply } from "./reply-coach";
 import { polishPublicComment } from "./reply-polish";
 import { env } from "../../config/env.config";
 import { MAX_FILE_SIZE } from "../uploads/uploads.constants";
@@ -53,8 +55,11 @@ import { AssignmentRulesService } from "./assignment-rules.service";
 import { IssueNotifyService } from "./issue-notify.service";
 import type {
   AddCommentDto,
+  ApproveAiReturnedDto,
   AssignIssueDto,
   CitizenVerifyDto,
+  CoachReplyDto,
+  ConfirmAiReturnDto,
   CreateIssueDto,
   ListIssuesQuery,
   ResolveIssueDto,
@@ -292,6 +297,13 @@ export class IssuesService {
     if (query.rejectPending === false) {
       and.push({ rejectPending: false });
     }
+    if (query.aiReturned === true) {
+      and.push({
+        aiReturnedDraft: { not: null },
+        replyDraft: null,
+        status: { notIn: CLOSED_STATUSES },
+      });
+    }
 
     if (query.from) {
       const fromDate = new Date(query.from);
@@ -324,11 +336,12 @@ export class IssuesService {
 
   async list(scope: ScopeContext, query: ListIssuesQuery): Promise<Paginated<unknown>> {
     const where = this.buildWhere(scope, query);
+    const richQueue = Boolean(query.replyPending || query.aiReturned || query.rejectPending);
 
     const [issues, total] = await Promise.all([
       this.prisma.issue.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: query.aiReturned ? { aiReturnedAt: "desc" } : { createdAt: "desc" },
         skip: query.skip,
         take: query.limit,
         include: {
@@ -338,15 +351,46 @@ export class IssuesService {
           },
           assignee: { select: { id: true, firstName: true, lastName: true } },
           author: { select: { id: true, firstName: true, lastName: true } },
-          citizen: { select: { id: true, firstName: true, lastName: true } },
+          citizen: { select: { id: true, firstName: true, lastName: true, phone: true, username: true } },
           rejectRequestedUser: { select: { id: true, firstName: true, lastName: true } },
-          attachments: { select: { kind: true } },
+          attachments: richQueue
+            ? {
+                select: {
+                  id: true,
+                  kind: true,
+                  path: true,
+                  originalName: true,
+                  purpose: true,
+                },
+                orderBy: { createdAt: "asc" },
+              }
+            : { select: { kind: true } },
           signal:{select:{id:true,reports:{select:reportSelect,orderBy:{sentAt:"asc"}}}},
           _count: { select: { comments: true, duplicates: true } },
         },
       }),
       this.prisma.issue.count({ where }),
     ]);
+
+    const requesterIds = richQueue
+      ? Array.from(
+          new Set(
+            issues
+              .flatMap((i) => [i.replyRequester, i.aiReturnedByUserId])
+              .filter((v): v is string => Boolean(v)),
+          ),
+        )
+      : [];
+    const requesterMap = new Map<string, string>();
+    if (requesterIds.length > 0) {
+      const reqUsers = await this.prisma.user.findMany({
+        where: { id: { in: requesterIds } },
+        select: { id: true, firstName: true, lastName: true },
+      });
+      for (const u of reqUsers) {
+        requesterMap.set(u.id, [u.firstName, u.lastName].filter(Boolean).join(" "));
+      }
+    }
 
     const now = Date.now();
 
@@ -369,6 +413,8 @@ export class IssuesService {
         ? {
             id: issue.citizen.id,
             name: [issue.citizen.firstName, issue.citizen.lastName].filter(Boolean).join(" "),
+            phone: issue.citizen.phone ?? null,
+            username: issue.citizen.username ?? null,
           }
         : null,
       dueAt: issue.dueAt,
@@ -379,12 +425,21 @@ export class IssuesService {
       attachmentCount: issue.attachments.length,
       photoCount: issue.attachments.filter((a) => a.kind === "photo").length,
       videoCount: issue.attachments.filter((a) => a.kind === "video").length,
+      ...(richQueue ? { attachments: issue.attachments } : {}),
       isDuplicate: issue.duplicateOfId !== null,
       duplicateOfId: scope.viewCategoryId ? null : issue.duplicateOfId,
       isSuspicious: issue.isSuspicious,
       suspicionReason: issue.suspicionReason,
       replyDraft: issue.replyDraft,
       replyReviewReason: issue.replyReviewReason,
+      replyRequesterName: issue.replyRequester ? (requesterMap.get(issue.replyRequester) ?? null) : null,
+      aiReturnedDraft: issue.aiReturnedDraft,
+      aiReturnReason: issue.aiReturnReason,
+      aiReturnCount: issue.aiReturnCount,
+      aiReturnedAt: issue.aiReturnedAt,
+      aiReturnedByName: issue.aiReturnedByUserId
+        ? (requesterMap.get(issue.aiReturnedByUserId) ?? null)
+        : null,
       rejectPending: issue.rejectPending,
       rejectRequestReason: issue.rejectRequestReason,
       rejectRequestedAt: issue.rejectRequestedAt,
@@ -603,7 +658,15 @@ export class IssuesService {
       ...issue,
       signal:issue.signal ? {...issue.signal,reports:undefined}:null,
       mass:issue.signal?tally(issue.signal.reports):null,
-      operatorToken:undefined,
+      operatorToken:
+        issue.operatorTask === "recheck" && (scope.role === "admin" || scope.role === "owner")
+          ? issue.operatorToken
+          : issue.operatorTask === "transfer" &&
+              scope.role === "operator" &&
+              scope.scopeKind === "district" &&
+              scope.districtId === issue.mahalla?.district?.id
+            ? issue.operatorToken
+            : undefined,
       comments: issue.comments
         .filter(
           (c) =>
@@ -638,7 +701,7 @@ export class IssuesService {
     const whereWithoutStatus = this.buildWhere(scope, queryWithoutStatus);
 
     const deadlineNow = new Date();
-    const [byStatus, overdue, unmapped, rejectPending, dueSoon, replyPending] = await Promise.all([
+    const [byStatus, overdue, unmapped, rejectPending, dueSoon, replyPending, aiReturned] = await Promise.all([
       this.prisma.issue.groupBy({
         by: ["status"],
         where: whereWithoutStatus,
@@ -673,6 +736,18 @@ export class IssuesService {
           AND: [whereWithoutStatus, { status: { notIn: CLOSED_STATUSES }, replyDraft: { not: null } }],
         },
       }),
+      this.prisma.issue.count({
+        where: {
+          AND: [
+            whereWithoutStatus,
+            {
+              status: { notIn: CLOSED_STATUSES },
+              replyDraft: null,
+              aiReturnedDraft: { not: null },
+            },
+          ],
+        },
+      }),
     ]);
 
     const counts: Record<string, number> = {
@@ -701,6 +776,7 @@ export class IssuesService {
       rejectPending,
       dueSoon,
       replyPending,
+      aiReturned,
     };
   }
 
@@ -1144,6 +1220,7 @@ export class IssuesService {
         issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
           ? issue.sourceMeta.originalText
           : null;
+      const lessonsBlock = await loadAiLessonsBlock(this.prisma, issue.categoryId);
       const review =
         issue.source === IssueSource.signal
           ? await reviewGroupReply(
@@ -1152,6 +1229,7 @@ export class IssuesService {
                 title: issue.title,
                 summary: issue.body,
                 original: typeof evidence === "string" ? evidence : "",
+                lessonsBlock,
               },
               resolutionText,
             )
@@ -1164,6 +1242,7 @@ export class IssuesService {
               ].join("\n"),
               resolutionText,
               issue.category.name,
+              lessonsBlock,
             );
 
       const polishedText = review.text || resolutionText;
@@ -1174,24 +1253,17 @@ export class IssuesService {
         const existingResAttachments = issue.attachments.filter((a) => a.purpose === "resolution");
         const totalResProofs = existingResAttachments.length + resolutionAttachmentRefs.length;
 
-        const [hasPriorDisputeCount, priorAiReturns] = await Promise.all([
-          this.prisma.issueComment.count({
-            where: {
-              issueId: id,
-              OR: [
-                { body: { contains: "Admin qayta ochdi" } },
-                { body: { contains: "Fuqaro muammo hal bo‘lmaganini bildirdi" } },
-              ],
-            },
-          }),
-          this.prisma.issueComment.count({
-            where: {
-              issueId: id,
-              body: { startsWith: "🤖 AI javobni qaytardi:" },
-            },
-          }),
-        ]);
+        const hasPriorDisputeCount = await this.prisma.issueComment.count({
+          where: {
+            issueId: id,
+            OR: [
+              { body: { contains: "Admin qayta ochdi" } },
+              { body: { contains: "Fuqaro muammo hal bo‘lmaganini bildirdi" } },
+            ],
+          },
+        });
         const hasPriorDispute = hasPriorDisputeCount > 0;
+        const priorAiReturns = issue.aiReturnCount ?? 0;
         const staticReq = this.evaluateStaticProofRequirement({
           priority: issue.priority,
           citizenVerifyStatus: issue.citizenVerifyStatus,
@@ -1211,8 +1283,8 @@ export class IssuesService {
         const proofRequired =
           staticReq.mode === "always" || (staticReq.mode === "smart" && proofReasons.length > 0);
 
-        // 1) AI auto-return for vague, incomplete, undated, or off-topic replies (first 2 attempts never clog admin queue!)
-        if (review.autoReturn) {
+        // 1) AI auto-return for vague, incomplete, undated, or off-topic replies (first 2 attempts never clog admin queue or Izohlar!)
+        if (review.autoReturn && !dto.coachGenerated) {
           const baseGuidance =
             review.returnGuidance ||
             review.reason ||
@@ -1223,12 +1295,14 @@ export class IssuesService {
               : baseGuidance;
 
           if (priorAiReturns < 2) {
-            await this.prisma.issueComment.create({
+            await this.prisma.issue.update({
+              where: { id },
               data: {
-                issueId: id,
-                userId: scope.userId,
-                isPublic: false,
-                body: `🤖 AI javobni qaytardi: ${fullGuidance}\nYuborilgan javob: ${rawResolution}`,
+                aiReturnedDraft: rawResolution,
+                aiReturnReason: fullGuidance,
+                aiReturnCount: priorAiReturns + 1,
+                aiReturnedAt: new Date(),
+                aiReturnedByUserId: scope.userId,
               },
             });
             this.logger.log(
@@ -1282,7 +1356,7 @@ export class IssuesService {
           }
         }
 
-        if (!holdReason && review.reason) {
+        if (!holdReason && review.reason && !dto.coachGenerated) {
           holdReason = review.reason;
         }
         if (!holdReason) {
@@ -1318,7 +1392,14 @@ export class IssuesService {
         const draftText = polishedText;
         const result = await this.prisma.issue.updateMany({
           where: { id, updatedAt: issue.updatedAt, replyDraft: null, status: issue.status },
-          data: { replyDraft: draftText, replyRequester: scope.userId, replyReviewReason: holdReason },
+          data: {
+            replyDraft: draftText,
+            replyRequester: scope.userId,
+            replyReviewReason: holdReason,
+            aiReturnedDraft: null,
+            aiReturnReason: null,
+            aiReturnedAt: null,
+          },
         });
         if (result.count !== 1) throw new ConflictException("Murojaat yangilangan");
         if (resolutionAttachmentRefs.length > 0) {
@@ -1336,14 +1417,9 @@ export class IssuesService {
             })),
           });
         }
-        await this.prisma.issueComment.create({
-          data: {
-            issueId: id,
-            userId: scope.userId,
-            isPublic: false,
-            body: `Admin tasdig‘iga yuborilgan javob (${holdReason})\nAsl matn: ${rawResolution}`,
-          },
-        });
+        this.logger.log(
+          `[AUDIT] issue.reply_held_for_admin issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId} reason=${holdReason}`,
+        );
         void this.notify
           .notifyAdminsApproval({
             districtId: issue.mahalla?.districtId,
@@ -1427,6 +1503,11 @@ export class IssuesService {
         replyDraft: null,
         replyReviewReason: null,
         replyRequester: null,
+        aiReturnedDraft: null,
+        aiReturnReason: null,
+        aiReturnCount: 0,
+        aiReturnedAt: null,
+        aiReturnedByUserId: null,
         resolution: resolutionText,
         reviewedBy: scope.userId,
         reviewedAt: now,
@@ -1450,6 +1531,37 @@ export class IssuesService {
     }
     if (approving) {
       void this.notify.clearApprovalBotMessages("reply", id).catch(() => undefined);
+      // Self-learning: if provincial admin approved a reply that AI had flagged, teach AI immediately!
+      const prevReason = issue.replyReviewReason ?? "";
+      if (
+        prevReason &&
+        !/Dalilsiz yuborildi|Takroriy dalil|Bir xil shablon|Avtomatik tekshiruv/i.test(prevReason)
+      ) {
+        const metaObj =
+          issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+            ? (issue.sourceMeta as Record<string, unknown>)
+            : null;
+        const snippet =
+          typeof metaObj?.originalText === "string" && metaObj.originalText.trim()
+            ? metaObj.originalText.trim()
+            : issue.body || issue.title;
+        await this.prisma.aiReplyLesson
+          .create({
+            data: {
+              categoryId: issue.categoryId,
+              categoryName: issue.category.name,
+              issueId: id,
+              issuePublicNo: issue.publicNo,
+              appealSnippet: snippet.slice(0, 400),
+              executorReply: (issue.replyDraft ?? resolutionText).slice(0, 800),
+              aiReason: prevReason.slice(0, 300),
+              adminAction: "approved_override",
+              adminUserId: scope.userId,
+            },
+          })
+          .then(() => invalidateAiLessonsCache())
+          .catch(() => undefined);
+      }
     }
 
     if (resolutionAttachmentRefs.length > 0) {
@@ -1469,16 +1581,9 @@ export class IssuesService {
     }
 
     if (wasAiPolished) {
-      await this.prisma.issueComment
-        .create({
-          data: {
-            issueId: id,
-            userId: scope.userId,
-            isPublic: false,
-            body: `📝 AI imlo va uslub tahriri qo‘llandi.\nAsl matn: ${rawResolution}`,
-          },
-        })
-        .catch(() => undefined);
+      this.logger.log(
+        `[AUDIT] issue.ai_polished issueId=${id} publicNo=${issue.publicNo} actor=${scope.userId}`,
+      );
     }
 
     const resolutionPhotos = !dto.rejected
@@ -1792,6 +1897,171 @@ export class IssuesService {
         })
         .catch(() => undefined);
     return { id };
+  }
+
+  async coachReply(id: string, dto: CoachReplyDto, scope: ScopeContext) {
+    const issue = await this.loadForWrite(id, scope);
+    if (CLOSED_STATUSES.includes(issue.status)) {
+      throw new BadRequestException("Bu muammo allaqachon yopilgan");
+    }
+    if (issue.replyDraft) {
+      throw new ConflictException("Javob viloyat ma'muri (admin) tasdig‘i uchun yuborilgan");
+    }
+
+    const cleanMessages = (dto.messages ?? [])
+      .filter((m) => m && (m.role === "executor" || m.role === "assistant") && typeof m.text === "string" && m.text.trim())
+      .map((m) => ({ role: m.role, text: m.text.trim().slice(0, 2000) }))
+      .slice(-12);
+
+    if (!cleanMessages.some((m) => m.role === "executor")) {
+      throw new BadRequestException("Avval bajarilgan ish yoki holat haqida qisqacha yozing");
+    }
+
+    const uploadedRefs = (dto.attachmentTokens ?? [])
+      .slice(0, 5)
+      .map((t) => this.uploads.resolveToken(t))
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+    const existingRes = issue.attachments.filter((a) => a.purpose === "resolution");
+
+    const hasPriorDisputeCount = await this.prisma.issueComment.count({
+      where: {
+        issueId: id,
+        OR: [
+          { body: { contains: "Admin qayta ochdi" } },
+          { body: { contains: "Fuqaro muammo hal bo‘lmaganini bildirdi" } },
+        ],
+      },
+    });
+    const staticReq = this.evaluateStaticProofRequirement({
+      priority: issue.priority,
+      citizenVerifyStatus: issue.citizenVerifyStatus,
+      operatorTask: issue.operatorTask,
+      category: issue.category,
+      attachments: issue.attachments,
+      hasPriorDispute: hasPriorDisputeCount > 0,
+    });
+    const lessonsBlock = await loadAiLessonsBlock(this.prisma, issue.categoryId);
+    const meta =
+      issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+        ? (issue.sourceMeta as Record<string, unknown>)
+        : null;
+    const originalText =
+      typeof meta?.originalText === "string" && meta.originalText.trim()
+        ? meta.originalText.trim()
+        : issue.body;
+
+    return coachExecutorReply({
+      category: issue.category.name,
+      orgName: issue.category.orgName,
+      title: issue.title,
+      body: issue.body,
+      originalText,
+      messages: cleanMessages,
+      staticProofRequired:
+        scope.role !== "admin" && scope.role !== "owner" && staticReq.required,
+      staticProofReasons: staticReq.reasons,
+      allowAiProof:
+        scope.role !== "admin" && scope.role !== "owner" && staticReq.mode !== "optional",
+      uploadedProofCount: existingRes.length + uploadedRefs.length,
+      uploadedKinds: [...existingRes.map((a) => a.kind), ...uploadedRefs.map((r) => r.kind)],
+      lessonsBlock,
+    });
+  }
+
+  async approveAiReturned(id: string, dto: ApproveAiReturnedDto, scope: ScopeContext) {
+    if (scope.role !== "admin" && scope.role !== "owner") {
+      throw new ForbiddenException("Faqat viloyat ma'muri (admin) AI qaytargan javobni tasdiqlay oladi");
+    }
+    const issue = await this.loadForWrite(id, scope, true);
+    if (CLOSED_STATUSES.includes(issue.status)) {
+      throw new BadRequestException("Bu muammo allaqachon yopilgan");
+    }
+    if (!issue.aiReturnedDraft) {
+      throw new ConflictException("AI qaytargan javob topilmadi yoki allaqachon ko‘rib chiqilgan");
+    }
+
+    const finalResolution = dto.resolution?.trim() || issue.aiReturnedDraft;
+    const meta =
+      issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+        ? (issue.sourceMeta as Record<string, unknown>)
+        : null;
+    const snippet =
+      typeof meta?.originalText === "string" && meta.originalText.trim()
+        ? meta.originalText.trim()
+        : issue.body || issue.title;
+
+    // Record self-learning lesson so AI immediately stops making this mistake!
+    await this.prisma.aiReplyLesson
+      .create({
+        data: {
+          categoryId: issue.categoryId,
+          categoryName: issue.category.name,
+          issueId: id,
+          issuePublicNo: issue.publicNo,
+          appealSnippet: snippet.slice(0, 400),
+          executorReply: issue.aiReturnedDraft.slice(0, 800),
+          aiReason: (issue.aiReturnReason ?? "AI qaytargan").slice(0, 300),
+          adminAction: "approved_override",
+          adminNote: dto.adminNote?.trim() || null,
+          adminUserId: scope.userId,
+        },
+      })
+      .then(() => invalidateAiLessonsCache())
+      .catch(() => undefined);
+
+    this.logger.log(
+      `[AUDIT] issue.ai_return_overridden issueId=${id} publicNo=${issue.publicNo} admin=${scope.userId}`,
+    );
+
+    // Resolve directly as admin (delivers to group + citizen bot chat + clears aiReturned* fields)
+    return this.resolve(id, { resolution: finalResolution }, scope);
+  }
+
+  async confirmAiReturned(id: string, dto: ConfirmAiReturnDto, scope: ScopeContext) {
+    if (scope.role !== "admin" && scope.role !== "owner") {
+      throw new ForbiddenException("Faqat viloyat ma'muri (admin) tasdiqlay oladi");
+    }
+    const issue = await this.loadForWrite(id, scope, true);
+    if (!issue.aiReturnedDraft) {
+      return { id, ok: true };
+    }
+
+    const meta =
+      issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+        ? (issue.sourceMeta as Record<string, unknown>)
+        : null;
+    const snippet =
+      typeof meta?.originalText === "string" && meta.originalText.trim()
+        ? meta.originalText.trim()
+        : issue.body || issue.title;
+
+    await this.prisma.aiReplyLesson
+      .create({
+        data: {
+          categoryId: issue.categoryId,
+          categoryName: issue.category.name,
+          issueId: id,
+          issuePublicNo: issue.publicNo,
+          appealSnippet: snippet.slice(0, 400),
+          executorReply: issue.aiReturnedDraft.slice(0, 800),
+          aiReason: (issue.aiReturnReason ?? "AI qaytargan").slice(0, 300),
+          adminAction: "confirmed_return",
+          adminNote: dto.note?.trim() || null,
+          adminUserId: scope.userId,
+        },
+      })
+      .then(() => invalidateAiLessonsCache())
+      .catch(() => undefined);
+
+    await this.prisma.issue.update({
+      where: { id },
+      data: {
+        aiReturnedDraft: null,
+        aiReturnReason: null,
+        aiReturnedAt: null,
+      },
+    });
+    return { id, ok: true };
   }
 
   async approveReject(id: string, scope: ScopeContext) {
@@ -2398,7 +2668,13 @@ export class IssuesService {
         rejectPending: true,
         operatorTask: true,
         replyDraft: true,
+        replyReviewReason: true,
         replyRequester: true,
+        aiReturnedDraft: true,
+        aiReturnReason: true,
+        aiReturnCount: true,
+        aiReturnedAt: true,
+        aiReturnedByUserId: true,
         body: true,
         updatedAt: true,
         rejectRequestReason: true,

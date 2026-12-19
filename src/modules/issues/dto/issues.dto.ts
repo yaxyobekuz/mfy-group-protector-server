@@ -86,6 +86,7 @@ export class ListIssuesQuery extends PaginationQuery {
   @IsOptional() @toBool() @IsBoolean() duplicates?: boolean;
 
   @IsOptional() @toBool() @IsBoolean() replyPending?: boolean;
+  @IsOptional() @toBool() @IsBoolean() aiReturned?: boolean;
   @IsOptional() @toBool() @IsBoolean() rejectPending?: boolean;
   @IsOptional() @IsString() @MaxLength(32) from?: string;
   @IsOptional() @IsString() @MaxLength(32) to?: string;
@@ -126,6 +127,42 @@ export class ResolveIssueDto {
   @IsString()
   @MaxLength(500)
   noProofReason?: string;
+
+  /** AI yordamchi suhbati orqali tayyorlangan javobmi. */
+  @IsOptional()
+  @IsBoolean()
+  coachGenerated?: boolean;
+}
+
+export class CoachReplyDto {
+  @IsArray()
+  @ArrayMaxSize(14)
+  messages!: Array<{ role: "executor" | "assistant"; text: string }>;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsString({ each: true })
+  attachmentTokens?: string[];
+}
+
+export class ApproveAiReturnedDto {
+  @IsOptional()
+  @IsString()
+  @Length(1, 4000)
+  resolution?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  adminNote?: string;
+}
+
+export class ConfirmAiReturnDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
 }
 
 export class ReturnApprovalDto {

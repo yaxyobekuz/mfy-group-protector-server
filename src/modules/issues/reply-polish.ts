@@ -108,8 +108,15 @@ export function scriptInstruction(script: ReplyScript): string {
   ].join(" ");
 }
 
+/**
+ * Only catches 16-digit bank card numbers. Official organization phone numbers,
+ * dispatcher contacts, Telegram usernames, and links are ALLOWED per admin policy.
+ */
 export const hasSensitivePattern = (s: string): boolean =>
-  /https?:\/\/|(?:^|\s)www\.|(?:^|\s)t\.me\/|@[\w.]+|\+?998(?:[\s().-]*\d){9}|(?:\d[ -]?){16}/iu.test(s);
+  /(?:\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b)/u.test(s);
+
+const hasUrlOrMention = (s: string): boolean =>
+  /https?:\/\/|(?:^|\s)www\.|(?:^|\s)t\.me\/|@[\w.]+/iu.test(s);
 
 function extractDigits(s: string): string {
   return (s.match(/\d+/g) ?? []).join("|");
@@ -194,6 +201,7 @@ export function validatePolishedText(
   if (cleaned.length < minLen || cleaned.length > maxLen) return null;
 
   if (!hasSensitivePattern(original) && hasSensitivePattern(cleaned)) return null;
+  if (!hasUrlOrMention(original) && hasUrlOrMention(cleaned)) return null;
   if (extractDigits(original) !== extractDigits(cleaned)) return null;
   if (!matchesScript(cleaned, targetScript)) return null;
 
