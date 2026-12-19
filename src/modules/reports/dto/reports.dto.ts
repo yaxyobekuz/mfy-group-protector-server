@@ -110,3 +110,17 @@ export class MahallaAnalyticsQuery {
   @IsOptional() @IsString() @MaxLength(20) source?: string;
   @IsOptional() @IsString() @MaxLength(120) search?: string;
 }
+
+export class TerritoryMatrixQuery {
+  @IsOptional() @IsString() @MaxLength(20) level?: "district" | "mahalla";
+  @IsOptional() @IsString() @MaxLength(20) stream?: "issues" | "signals";
+  @IsOptional() @IsString() @MaxLength(20) period?: "today" | "week" | "month" | "all";
+  @IsOptional() @IsString() @MaxLength(64) districtId?: string;
+  @IsOptional() @IsString() @MaxLength(120) search?: string;
+}
+
+export class HotspotAdviceQuery {
+  @IsOptional() @IsString() @MaxLength(20) period?: "today" | "week";
+  @IsOptional() @IsString() @MaxLength(64) districtId?: string;
+  @IsOptional() @Transform(toOptionalBool) @IsBoolean() refresh?: boolean;
+}

@@ -36,6 +36,7 @@ import { PromosModule } from "./modules/promos/promos.module";
 import { BroadcastsModule } from "./modules/broadcasts/broadcasts.module";
 import { BotApprovalsModule } from "./modules/bot-approvals/bot-approvals.module";
 import { CitizensModule } from "./modules/citizens/citizens.module";
+import { BugReportsModule } from "./modules/bug-reports/bug-reports.module";
 import { HealthModule } from "./modules/health/health.module";
 import { LegalModule } from "./modules/legal/legal.module";
 
@@ -76,6 +77,7 @@ import { LegalModule } from "./modules/legal/legal.module";
     CitizensModule,
     BroadcastsModule,
     BotApprovalsModule,
+    BugReportsModule,
     // Ommaviy sahifalar (`/privacy`, `/terms`, `/delete-account`) va
     // monitoring (`/api/health`) — ikkisi ham `@Public()`.
     LegalModule,

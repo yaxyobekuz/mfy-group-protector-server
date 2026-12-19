@@ -2370,3 +2370,34 @@ model AiReplyLesson {
   @@index([adminAction, createdAt(sort: Desc)])
   @@map("ai_reply_lessons")
 }
+
+/// Internal system bug / UX feedback submitted by operators and viewers from the admin panel,
+/// compiled automatically into a ready-to-paste developer/AI prompt for the system owner.
+model SystemBugReport {
+  id               String    @id @default(cuid())
+  publicNo         String    @unique @map("public_no")
+  /// "new" | "in_progress" | "resolved"
+  status           String    @default("new")
+  reporterId       String    @map("reporter_id")
+  reporterName     String    @map("reporter_name")
+  reporterUsername String    @map("reporter_username")
+  reporterRole     String    @map("reporter_role")
+  reporterScope    String    @map("reporter_scope")
+  districtName     String?   @map("district_name")
+  categoryName     String?   @map("category_name")
+  pageUrl          String    @map("page_url")
+  pagePath         String    @map("page_path")
+  description      String
+  /// Array of { path, originalName, size, mime }
+  screenshots      Json      @default("[]")
+  /// { userAgent?, viewport?, recentErrors?: Array<{ method, path, status, message, at }> }
+  clientMeta       Json?     @map("client_meta")
+  generatedPrompt  String    @map("generated_prompt")
+  ownerNote        String?   @map("owner_note")
+  resolvedAt       DateTime? @map("resolved_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("system_bug_reports")
+}

@@ -17,14 +17,17 @@ import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
 import { ReportsResolutionsService } from "./reports-resolutions.service";
 import { ReportsMahallaService } from "./reports-mahalla.service";
+import { ReportsHotspotService } from "./reports-hotspot.service";
 import { ReportsTimeAiService } from "./reports-time-ai.service";
 import {
   DailyQuery,
+  HotspotAdviceQuery,
   MahallaAnalyticsQuery,
   MapQuery,
   ReportQuery,
   ResolutionExportQuery,
   SvodQuery,
+  TerritoryMatrixQuery,
   TimeAnalysisQuery,
 } from "./dto/reports.dto";
 
@@ -41,7 +44,26 @@ export class ReportsController {
     private readonly timeAiService: ReportsTimeAiService,
     private readonly resolutionsService: ReportsResolutionsService,
     private readonly mahallaService: ReportsMahallaService,
+    private readonly hotspotService: ReportsHotspotService,
   ) {}
+
+  @Get("territory-matrix")
+  territoryMatrix(
+    @CurrentUser() user: RequestUser,
+    @Query() query: TerritoryMatrixQuery,
+  ) {
+    this.hotspotService.assertCanAccess(user);
+    return this.hotspotService.territoryMatrix(toScope(user), query);
+  }
+
+  @Get("hotspot-advice")
+  hotspotAdvice(
+    @CurrentUser() user: RequestUser,
+    @Query() query: HotspotAdviceQuery,
+  ) {
+    this.hotspotService.assertCanAccess(user);
+    return this.hotspotService.hotspotAdvice(toScope(user), query);
+  }
 
   @Get("mahalla-analytics")
   mahallaAnalytics(
@@ -294,6 +316,17 @@ export class ReportsController {
   ): Promise<void> {
     this.mahallaService.assertCanAccess(user);
     const { filename, file } = await this.mahallaService.exportXlsx(toScope(user), query);
+    this.sendFile(response, filename, file);
+  }
+
+  @Get("export/territory-matrix")
+  async exportTerritoryMatrix(
+    @CurrentUser() user: RequestUser,
+    @Query() query: TerritoryMatrixQuery,
+    @Res() response: Response,
+  ): Promise<void> {
+    this.hotspotService.assertCanAccess(user);
+    const { filename, file } = await this.hotspotService.exportTerritoryMatrixXlsx(toScope(user), query);
     this.sendFile(response, filename, file);
   }
 
