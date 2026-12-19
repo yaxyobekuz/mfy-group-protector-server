@@ -1,6 +1,7 @@
 import { IssueReviewsController } from "./issue-reviews.controller";
 import { Module } from "@nestjs/common";
 
+import { UploadsModule } from "../uploads/uploads.module";
 import { CategoriesController, IssuesController } from "./issues.controller";
 import { AppealTriageService } from "./appeal-triage.service";
 import { AssignmentRulesService } from "./assignment-rules.service";
@@ -9,6 +10,7 @@ import { IssueNotifyService } from "./issue-notify.service";
 import { IssuesService } from "./issues.service";
 
 @Module({
+  imports: [UploadsModule],
   // ⚠️ `BotIssuesController` OLIB TASHLANDI: bot endi XODIM uchun
   // emas, FUQARO uchun va uning endpoint'lari `mobile` modulida
   // (`bot-citizens.controller.ts`). Eski oqim xodimdan `telegramId`

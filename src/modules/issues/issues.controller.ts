@@ -8,6 +8,7 @@
  */
 
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -17,7 +18,10 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 
 import {
   CurrentUser, BotOnly,
@@ -26,11 +30,13 @@ import {
 } from "../../common/decorators";
 import { PaginationQuery } from "../../common/dto/pagination.dto";
 import { toScope } from "../../common/scope.util";
+import { MAX_FILE_SIZE } from "../uploads/uploads.constants";
+import { UploadsService } from "../uploads/uploads.service";
 import { AssignmentRulesService } from "./assignment-rules.service";
 import { CategoriesService } from "./categories.service";
 import { IssuesService } from "./issues.service";
 import {
-  AddCommentDto, CitizenReplyDto, OpenThreadDto,
+  AddCommentDto, CitizenReplyDto, CitizenVerifyDto, OpenThreadDto,
   AssignIssueDto,
   CreateCategoryDto,
   CreateIssueDto, DistributeIssueDto,
@@ -46,6 +52,7 @@ export class IssuesController {
   constructor(
     private readonly issues: IssuesService,
     private readonly rules: AssignmentRulesService,
+    private readonly uploads: UploadsService,
   ) {}
 
   @BotOnly()
@@ -55,6 +62,13 @@ export class IssuesController {
   @BotOnly()
   @Post("comments/receive")
   receive(@Body() dto:CitizenReplyDto){return this.issues.receiveReply(dto);}
+
+  @BotOnly()
+  @Post("citizen-verify")
+  @HttpCode(200)
+  citizenVerify(@Body() dto: CitizenVerifyDto) {
+    return this.issues.recordCitizenVerification(dto);
+  }
 
   @Get()
   @RequirePermissions("issues.view")
@@ -164,6 +178,19 @@ export class IssuesController {
   @HttpCode(200)
   distribute(@Param("id") id:string, @Body() dto:DistributeIssueDto, @CurrentUser() user:RequestUser) {
     return this.issues.distribute(id,dto.categoryIds,toScope(user));
+  }
+
+  @Post(":id/resolution-media")
+  @RequirePermissions("issues.resolve")
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_FILE_SIZE } }))
+  async uploadResolutionMedia(
+    @Param("id") id: string,
+    @UploadedFile() file: { buffer: Buffer; size: number; originalname?: string } | undefined,
+    @CurrentUser() user: RequestUser,
+  ) {
+    if (!file) throw new BadRequestException("Fayl tanlanmagan");
+    await this.issues.assertCanUploadResolutionMedia(id, toScope(user));
+    return this.uploads.save(file, ["photo", "video"]);
   }
 
   @Patch(":id/resolve")

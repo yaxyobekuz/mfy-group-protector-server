@@ -109,8 +109,11 @@ export class BotApprovalsService {
       throw new ForbiddenException("Telegram akkauntingiz xodim profiliga bog‘lanmagan (/xodim)");
     }
 
-    if (user.role !== "operator" || user.scopeKind !== "district" || !user.districtId) {
-      throw new ForbiddenException("Bu bo‘lim faqat tuman operatorlari uchun");
+    const isAdmin = user.role === "admin" || user.role === "owner";
+    const isDistrictOperator = user.role === "operator" && user.scopeKind === "district" && Boolean(user.districtId);
+
+    if (!isAdmin && !isDistrictOperator) {
+      throw new ForbiddenException("Bu bo‘lim faqat administrator va tuman operatorlari uchun");
     }
 
     const scope: ScopeContext = {
@@ -124,50 +127,60 @@ export class BotApprovalsService {
     };
 
     const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.username;
-    return { user, scope, districtId: user.districtId, fullName };
+    const effectiveDistrictId =
+      isAdmin && user.scopeKind === "province" ? null : (user.districtId ?? null);
+    return { user, scope, districtId: effectiveDistrictId, isAdmin, fullName };
   }
 
-  private assertPermission(permissions: string[], required: string) {
+  private assertPermission(role: string, permissions: string[], required: string) {
+    if (role === "owner") return;
     if (!permissions.includes(required)) {
       throw new ForbiddenException("Sizda bu tasdiqlash amali uchun ruxsat yo‘q");
     }
   }
 
   async summary(telegramId: string): Promise<BotApprovalSummary> {
-    const { user, districtId, fullName } = await this.resolveOperator(telegramId);
-    const canReviews = user.permissions.includes("issues.assign");
-    const canReminders = user.permissions.includes("broadcast.district_remind");
+    const { user, districtId, isAdmin, fullName } = await this.resolveOperator(telegramId);
+    const canReviews = user.role === "owner" || user.permissions.includes("issues.assign");
+    const canReminders = !isAdmin && user.permissions.includes("broadcast.district_remind");
+    const mahallaWhere = districtId ? { mahalla: { districtId } } : {};
 
     const [signals, replies, issues, reviews, reminders] = await Promise.all([
-      this.prisma.groupSignal.count({
-        where: {
-          status: SignalStatus.dismiss_pending,
-          group: { mahalla: { districtId } },
-        },
-      }),
-      this.prisma.issue.count({
-        where: {
-          mahalla: { districtId },
-          replyDraft: { not: null },
-          status: { notIn: CLOSED_ISSUE_STATUSES },
-        },
-      }),
-      this.prisma.issue.count({
-        where: {
-          mahalla: { districtId },
-          rejectPending: true,
-          status: { notIn: CLOSED_ISSUE_STATUSES },
-        },
-      }),
-      canReviews
-        ? this.prisma.issue.count({
+      !isAdmin && districtId
+        ? this.prisma.groupSignal.count({
             where: {
-              mahalla: { districtId },
-              operatorTask: { not: null },
+              status: SignalStatus.dismiss_pending,
+              group: { mahalla: { districtId } },
             },
           })
         : Promise.resolve(0),
-      canReminders
+      isAdmin
+        ? this.prisma.issue.count({
+            where: {
+              ...mahallaWhere,
+              replyDraft: { not: null },
+              status: { notIn: CLOSED_ISSUE_STATUSES },
+            },
+          })
+        : Promise.resolve(0),
+      !isAdmin && districtId
+        ? this.prisma.issue.count({
+            where: {
+              mahalla: { districtId },
+              rejectPending: true,
+              status: { notIn: CLOSED_ISSUE_STATUSES },
+            },
+          })
+        : Promise.resolve(0),
+      canReviews
+        ? this.prisma.issue.count({
+            where: {
+              ...mahallaWhere,
+              operatorTask: isAdmin ? "recheck" : "transfer",
+            },
+          })
+        : Promise.resolve(0),
+      canReminders && districtId
         ? this.prisma.broadcast.count({
             where: {
               districtId,
@@ -180,7 +193,7 @@ export class BotApprovalsService {
     ]);
 
     return {
-      districtName: user.district?.name ?? "Tuman",
+      districtName: user.district?.name ?? (isAdmin ? "Viloyat (Admin)" : "Tuman"),
       operatorName: fullName,
       counts: {
         signals,
@@ -198,20 +211,21 @@ export class BotApprovalsService {
     rawTab?: string,
     rawOffset?: number,
   ): Promise<BotApprovalQueueItem> {
-    const { user, districtId } = await this.resolveOperator(telegramId);
+    const { user, districtId, isAdmin } = await this.resolveOperator(telegramId);
     const tab: ApprovalQueueTab =
       rawTab === "s" || rawTab === "p" || rawTab === "i" || rawTab === "v" || rawTab === "r"
         ? rawTab
         : "all";
     const offset = Math.max(0, Number.isFinite(rawOffset) ? Math.floor(rawOffset!) : 0);
 
-    const canReviews = user.permissions.includes("issues.assign");
-    const canReminders = user.permissions.includes("broadcast.district_remind");
+    const canReviews = user.role === "owner" || user.permissions.includes("issues.assign");
+    const canReminders = !isAdmin && user.permissions.includes("broadcast.district_remind");
+    const mahallaWhere = districtId ? { mahalla: { districtId } } : {};
 
     type Ref = { kind: ApprovalKind; id: string; at: number };
     const refs: Ref[] = [];
 
-    if (tab === "all" || tab === "s") {
+    if (!isAdmin && districtId && (tab === "all" || tab === "s")) {
       const rows = await this.prisma.groupSignal.findMany({
         where: { status: SignalStatus.dismiss_pending, group: { mahalla: { districtId } } },
         orderBy: { dismissRequestedAt: "asc" },
@@ -223,10 +237,10 @@ export class BotApprovalsService {
       }
     }
 
-    if (tab === "all" || tab === "p") {
+    if (isAdmin && (tab === "all" || tab === "p")) {
       const rows = await this.prisma.issue.findMany({
         where: {
-          mahalla: { districtId },
+          ...mahallaWhere,
           replyDraft: { not: null },
           status: { notIn: CLOSED_ISSUE_STATUSES },
         },
@@ -239,7 +253,7 @@ export class BotApprovalsService {
       }
     }
 
-    if (tab === "all" || tab === "i") {
+    if (!isAdmin && districtId && (tab === "all" || tab === "i")) {
       const rows = await this.prisma.issue.findMany({
         where: {
           mahalla: { districtId },
@@ -258,8 +272,8 @@ export class BotApprovalsService {
     if ((tab === "all" || tab === "v") && canReviews) {
       const rows = await this.prisma.issue.findMany({
         where: {
-          mahalla: { districtId },
-          operatorTask: { in: ["transfer", "recheck"] },
+          ...mahallaWhere,
+          operatorTask: isAdmin ? "recheck" : "transfer",
         },
         orderBy: { operatorRequestedAt: "asc" },
         take: 100,
@@ -271,7 +285,7 @@ export class BotApprovalsService {
       }
     }
 
-    if ((tab === "all" || tab === "r") && canReminders) {
+    if (districtId && (tab === "all" || tab === "r") && canReminders) {
       const rows = await this.prisma.broadcast.findMany({
         where: {
           districtId,
@@ -325,7 +339,8 @@ export class BotApprovalsService {
     };
   }
 
-  private async assertEntityInDistrict(kind: ApprovalKind, id: string, districtId: string) {
+  private async assertEntityInDistrict(kind: ApprovalKind, id: string, districtId: string | null) {
+    if (!districtId) return;
     if (kind === "signal") {
       const s = await this.prisma.groupSignal.findUnique({
         where: { id },
@@ -366,7 +381,7 @@ export class BotApprovalsService {
     quickReasonIndex?: number;
     note?: string;
   }): Promise<BotApprovalDecisionResult> {
-    const { user, scope, districtId, fullName } = await this.resolveOperator(input.telegramId);
+    const { user, scope, districtId, isAdmin, fullName } = await this.resolveOperator(input.telegramId);
     const kind = CODE_TO_KIND[input.code];
     if (!kind) throw new BadRequestException("Noto‘g‘ri so‘rov turi");
 
@@ -390,7 +405,7 @@ export class BotApprovalsService {
 
     try {
       if (kind === "signal") {
-        this.assertPermission(user.permissions, "signals.dismiss");
+        this.assertPermission(user.role, user.permissions, "signals.dismiss");
         if (input.action === "reroute") {
           const res = await this.signals.approveReroute(input.id, {}, scope);
           return {
@@ -427,7 +442,10 @@ export class BotApprovalsService {
       }
 
       if (kind === "reply") {
-        this.assertPermission(user.permissions, "issues.resolve");
+        if (!isAdmin) {
+          throw new ForbiddenException("Javoblarni faqat viloyat ma'muri (admin) tasdiqlaydi");
+        }
+        this.assertPermission(user.role, user.permissions, "issues.resolve");
         const issue = await this.prisma.issue.findUnique({
           where: { id: input.id },
           select: {
@@ -447,7 +465,7 @@ export class BotApprovalsService {
             panelUrl,
           };
         }
-        if (issue.mahalla?.districtId !== districtId) {
+        if (districtId && issue.mahalla?.districtId !== districtId) {
           throw new ForbiddenException("Bu murojaat sizning hududingizda emas");
         }
 
@@ -484,7 +502,7 @@ export class BotApprovalsService {
       }
 
       if (kind === "issue") {
-        this.assertPermission(user.permissions, "issues.resolve");
+        this.assertPermission(user.role, user.permissions, "issues.resolve");
         if (input.action === "approve") {
           await this.issues.approveReject(input.id, scope);
           return {
@@ -509,7 +527,10 @@ export class BotApprovalsService {
       }
 
       if (kind === "transfer" || kind === "recheck") {
-        this.assertPermission(user.permissions, "issues.assign");
+        if (kind === "recheck" && !isAdmin) {
+          throw new ForbiddenException("Qayta tekshiruvni faqat viloyat ma'muri (admin) ko‘rib chiqadi");
+        }
+        this.assertPermission(user.role, user.permissions, "issues.assign");
         const approve = input.action === "approve";
         if (!approve && resolvedNote.length < 5) {
           throw new BadRequestException("Qaror sababi kamida 5 ta belgidan iborat bo‘lishi kerak");
@@ -519,10 +540,13 @@ export class BotApprovalsService {
           const issue = await tx.issue.findFirst({
             where: {
               id: input.id,
-              mahalla: { districtId },
+              ...(districtId ? { mahalla: { districtId } } : {}),
               operatorTask: kind,
             },
-            include: { category: { select: { name: true } } },
+            include: {
+              category: { select: { name: true } },
+              mahalla: { select: { districtId: true } },
+            },
           });
           if (!issue || !issue.operatorToken) {
             return { alreadyHandled: true as const };
@@ -533,11 +557,13 @@ export class BotApprovalsService {
 
           const transfer = issue.operatorTask === "transfer";
           const data: Prisma.IssueUncheckedUpdateManyInput = { ...CLEAR_OPERATOR_TASK };
-          let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Avvalgi qaror saqlandi";
+          let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Admin avvalgi qarorni saqladi";
           let notifyUserId: string | null = null;
           let targetName = "";
 
           if (approve && transfer) {
+            const issueDistrictId = issue.mahalla?.districtId;
+            if (!issueDistrictId) throw new BadRequestException("Murojaat hududi belgilanmagan");
             if (
               !issue.operatorTargetId ||
               issue.rejectPending ||
@@ -549,11 +575,11 @@ export class BotApprovalsService {
             const categoryId = issue.operatorTargetId;
             const nextRule = await tx.districtAssignee.findFirst({
               where: {
-                districtId,
+                districtId: issueDistrictId,
                 categoryId,
                 isActive: true,
                 category: { isActive: true },
-                user: { isActive: true, isArchived: false, scopeKind: "district", districtId },
+                user: { isActive: true, isArchived: false, scopeKind: "district", districtId: issueDistrictId },
               },
               select: { userId: true, category: { select: { name: true } } },
             });
@@ -581,8 +607,12 @@ export class BotApprovalsService {
             data.reviewedAt = null;
             data.reviewedBy = null;
             data.groupReplySentAt = null;
+            data.botNotifiedAt = null;
+            data.citizenVerifyStatus = null;
+            data.citizenVerifiedAt = null;
+            data.citizenVerifyNote = null;
             notifyUserId = issue.assigneeId;
-            audit = "Operator qayta ochdi · Avvalgi javob · " + (issue.resolution ?? "");
+            audit = "Admin qayta ochdi · Avvalgi javob · " + (issue.resolution ?? "");
           }
 
           const updated = await tx.issue.updateMany({
@@ -645,7 +675,8 @@ export class BotApprovalsService {
       }
 
       if (kind === "reminder") {
-        this.assertPermission(user.permissions, "broadcast.district_remind");
+        if (!districtId) throw new ForbiddenException("Faqat tuman operatori eslatmalarni tasdiqlaydi");
+        this.assertPermission(user.role, user.permissions, "broadcast.district_remind");
         const approve = input.action === "approve";
         if (!approve && resolvedNote.length < 5) {
           throw new BadRequestException("Qaytarish sababi kamida 5 ta belgidan iborat bo‘lishi kerak");
@@ -780,13 +811,13 @@ export class BotApprovalsService {
         mahalla: { select: { districtId: true } },
         attachments: {
           orderBy: { createdAt: "asc" },
-          take: 6,
-          select: { id: true, kind: true, path: true, originalName: true },
+          take: 10,
+          select: { id: true, kind: true, path: true, originalName: true, purpose: true },
         },
       },
     });
     if (!issue) throw new NotFoundException("Murojaat topilmadi");
-    if (issue.mahalla?.districtId !== districtId) {
+    if (districtId && issue.mahalla?.districtId !== districtId) {
       throw new ForbiddenException("Bu murojaat sizning hududingizda emas");
     }
 
@@ -795,11 +826,17 @@ export class BotApprovalsService {
       const att = issue.attachments[i]!;
       const absPath = path.resolve(UPLOADS_DIR, path.basename(att.path));
       const mediaType = att.kind === "video" ? "video" : "photo";
+      const purposeLabel =
+        att.purpose === "resolution"
+          ? "📷 Ijrochi dalili (natija)"
+          : att.purpose === "citizen_dispute"
+            ? "🚨 Fuqaro e’tirozi dalili"
+            : "📎 Fuqaro fayli";
       const res = await sendMedia(telegramId, {
         mediaType,
         mediaPath: absPath,
         mediaName: att.originalName ?? att.path,
-        caption: i === 0 ? `📎 <b>${issue.publicNo}</b> — biriktirilgan fayllar (${issue.attachments.length} ta)` : undefined,
+        caption: `${purposeLabel} · <b>${issue.publicNo}</b> (${i + 1}/${issue.attachments.length})`,
       });
       if (res.ok) sent += 1;
       else this.logger.warn(`Attachment send failed (${att.id}): ${res.description}`);

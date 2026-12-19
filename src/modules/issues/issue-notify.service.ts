@@ -1,6 +1,9 @@
+import * as path from "path";
 import { Injectable, Logger } from "@nestjs/common";
 import { env } from "../../config/env.config";
+import { sendMedia } from "../../common/telegram";
 import { PrismaService } from "../../prisma/prisma.service";
+import { UPLOADS_DIR } from "../uploads/uploads.constants";
 import {
   buildSignalMessageLink,
   renderIssueRejectApprovalCard,
@@ -44,28 +47,81 @@ export class IssueNotifyService {
 
   async sendResolution(input: {
     chatId: string | null;
+    issueId?: string;
     publicNo: string;
     title: string;
+    originalMessage?: string | null;
+    organizationName?: string | null;
+    groupTitle?: string | null;
     resolution: string;
     rejected: boolean;
-  }): Promise<void> {
-    if (!input.chatId) return;
+    resolutionPhotos?: Array<{ kind: string; path: string; originalName?: string | null }>;
+  }): Promise<boolean> {
+    if (!input.chatId) return false;
 
     const heading = input.rejected
       ? "❌ <b>Murojaatingiz rad etildi</b>"
       : "✅ <b>Murojaatingiz hal qilindi</b>";
 
-    const text = [
+    const appealQuote = truncateText(input.originalMessage?.trim() || input.title, 900);
+    const lines: string[] = [
       heading,
       "",
-      `<b>Raqam:</b> ${this.escapeHtml(input.publicNo)}`,
-      `<b>Mavzu:</b> ${this.escapeHtml(input.title)}`,
+      `<b>Raqam:</b> <code>${this.escapeHtml(input.publicNo)}</code>`,
+    ];
+    if (input.organizationName?.trim()) {
+      lines.push(`<b>Mas’ul tashkilot:</b> ${this.escapeHtml(input.organizationName.trim())}`);
+    }
+    if (input.groupTitle?.trim()) {
+      lines.push(`<b>Guruh:</b> ${this.escapeHtml(truncateText(input.groupTitle, 90))}`);
+    }
+    lines.push(
       "",
-      "<b>Javob:</b>",
-      this.escapeHtml(input.resolution),
-    ].join("\n");
+      "<b>Sizning ushbu murojaatingiz:</b>",
+      `<blockquote>${this.escapeHtml(appealQuote)}</blockquote>`,
+      "",
+      "<b>Rasmiy javob:</b>",
+      this.escapeHtml(truncateText(input.resolution, 2200)),
+    );
+    if (!input.rejected && input.issueId) {
+      lines.push("", "<i>Muammo amalda hal bo‘ldimi? Quyidagi tugma orqali tasdiqlang:</i>");
+    }
 
-    await this.send(input.chatId, text);
+    const payload: Record<string, unknown> = {
+      chat_id: input.chatId,
+      text: lines.join("\n"),
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    };
+    if (!input.rejected && input.issueId) {
+      payload.reply_markup = {
+        inline_keyboard: [
+          [
+            { text: "✅ Ha, hal bo‘ldi", callback_data: `cf:ok:${input.issueId}` },
+            { text: "❌ Yo‘q, hal bo‘lmadi", callback_data: `cf:no:${input.issueId}` },
+          ],
+        ],
+      };
+    }
+
+    const delivered = await this.sendPayload(payload, "Fuqaro bot javobi yuborilmadi");
+    if (delivered && !input.rejected && input.resolutionPhotos && input.resolutionPhotos.length > 0) {
+      const photos = input.resolutionPhotos.slice(0, 3);
+      for (let i = 0; i < photos.length; i++) {
+        const att = photos[i]!;
+        const absPath = path.resolve(UPLOADS_DIR, path.basename(att.path));
+        await sendMedia(input.chatId, {
+          mediaType: att.kind === "video" ? "video" : "photo",
+          mediaPath: absPath,
+          mediaName: att.originalName ?? att.path,
+          caption:
+            i === 0
+              ? `📷 <b>${this.escapeHtml(input.publicNo)}</b> — bajarilgan ish bo‘yicha dalil`
+              : undefined,
+        }).catch(() => undefined);
+      }
+    }
+    return delivered;
   }
 
   async sendSignalGroupResolution(input: {
@@ -173,12 +229,23 @@ export class IssueNotifyService {
     replyTo?: number;
     privatePrompt?: boolean;
     canReply: boolean;
+    originalMessage?: string | null;
+    groupTitle?: string | null;
   }) {
     const lines = [
-      "💬 <b>" + this.escapeHtml(input.title) + "</b> · " + this.escapeHtml(input.publicNo),
-      "",
-      this.escapeHtml(input.body),
+      "💬 <b>" + this.escapeHtml(input.title) + "</b> · <code>" + this.escapeHtml(input.publicNo) + "</code>",
     ];
+    if (input.groupTitle?.trim()) {
+      lines.push(`<b>Guruh:</b> ${this.escapeHtml(truncateText(input.groupTitle, 90))}`);
+    }
+    if (input.originalMessage?.trim()) {
+      lines.push(
+        "",
+        "<b>Sizning ushbu murojaatingiz:</b>",
+        `<blockquote>${this.escapeHtml(truncateText(input.originalMessage, 600))}</blockquote>`,
+      );
+    }
+    lines.push("", this.escapeHtml(input.body));
     if (input.canReply) lines.push("", "Javob berish uchun shu xabarga «Reply» orqali yozing.");
     let messageId: string | null = null;
     await this.sendPayload(
@@ -521,10 +588,12 @@ export class IssueNotifyService {
         mahalla: { select: { name: true, districtId: true, district: { select: { name: true } } } },
         citizen: { select: { phone: true } },
         assignee: { select: { firstName: true, lastName: true, username: true, phone: true } },
+        attachments: { select: { purpose: true } },
         _count: { select: { attachments: true } },
       },
     });
     if (!issue) return null;
+    const resolutionPhotoCount = issue.attachments.filter((a) => a.purpose === "resolution").length;
 
     const meta =
       issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
@@ -559,6 +628,7 @@ export class IssueNotifyService {
         replyReviewReason: issue.replyReviewReason,
         requester: reqUser,
         attachmentCount: issue._count.attachments,
+        resolutionPhotoCount,
       });
     }
 
@@ -643,10 +713,85 @@ export class IssueNotifyService {
         resolution: issue.resolution,
         groupReplySentAt: issue.groupReplySentAt,
         citizenComplaint: issue.operatorReason,
+        attachmentCount: issue._count.attachments,
+        resolutionPhotoCount,
       });
     }
 
     return null;
+  }
+
+  async notifyAdminsApproval(input: {
+    districtId: string | null | undefined;
+    kind: "reply" | "recheck";
+    issueId: string;
+    requesterUserId?: string;
+    directionName: string | null;
+    reason: string;
+    itemLabel?: string;
+  }): Promise<void> {
+    try {
+      const [admins, richCard] = await Promise.all([
+        this.prisma.user.findMany({
+          where: {
+            role: { in: ["admin", "owner"] },
+            isActive: true,
+            isArchived: false,
+            telegramId: { not: null },
+            OR: [
+              { scopeKind: "province" },
+              ...(input.districtId ? [{ scopeKind: "district" as const, districtId: input.districtId }] : []),
+            ],
+          },
+          select: { id: true, telegramId: true },
+        }),
+        this.loadApprovalCard(input.kind, input.issueId).catch(() => null),
+      ]);
+
+      if (admins.length === 0) return;
+
+      if (richCard) {
+        for (const adm of admins) {
+          if (!adm.telegramId || (input.requesterUserId && adm.id === input.requesterUserId)) continue;
+          await this.sendPayload(
+            {
+              chat_id: adm.telegramId,
+              text: richCard.html,
+              parse_mode: "HTML",
+              link_preview_options: { is_disabled: true },
+              reply_markup: { inline_keyboard: richCard.buttons },
+            },
+            "Admin tasdiqlash xabari yuborilmadi",
+          );
+        }
+        return;
+      }
+
+      const link =
+        input.kind === "recheck"
+          ? `${ADMIN_URL}/approvals?tab=reviews`
+          : `${ADMIN_URL}/issues/${encodeURIComponent(input.issueId)}#reply-review`;
+      const text = [
+        input.kind === "recheck"
+          ? "🔄 <b>Admin tekshiruvi · Fuqaro e’tirozi</b>"
+          : "✉️ <b>Admin tekshiruvi · Yakuniy javob</b>",
+        "",
+        `<b>Tashkilot:</b> ${this.escapeHtml(input.directionName ?? "Noma'lum")}`,
+        input.itemLabel ? `<b>Murojaat:</b> ${this.escapeHtml(truncateText(input.itemLabel, 140))}` : null,
+        `<b>Sabab:</b> ${this.escapeHtml(truncateText(input.reason, 300))}`,
+        "",
+        `<a href="${link}">Panelda ochish</a>`,
+      ]
+        .filter((l): l is string => l !== null)
+        .join("\n");
+
+      for (const adm of admins) {
+        if (!adm.telegramId || (input.requesterUserId && adm.id === input.requesterUserId)) continue;
+        await this.send(adm.telegramId, text);
+      }
+    } catch (error) {
+      this.logger.warn(`notifyAdminsApproval xatosi: ${(error as Error).message}`);
+    }
   }
 
   async notifyDistrictOperatorsApproval(input: {

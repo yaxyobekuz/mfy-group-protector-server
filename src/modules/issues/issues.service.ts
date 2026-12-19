@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { reviewReply as reviewPrivateReply } from "./review";
 import { reportSelect, tally } from "../signals/incident";
-import { reviewGroupReply } from "./group-reply";
+import { normalizeForRepeatCheck, reviewGroupReply } from "./group-reply";
+import { env } from "../../config/env.config";
+import { MAX_FILE_SIZE } from "../uploads/uploads.constants";
+import { UploadsService } from "../uploads/uploads.service";
 /**
  * MUAMMOLAR — RASMIY MUROJAAT NAVBATI.
  *
@@ -49,6 +53,7 @@ import { IssueNotifyService } from "./issue-notify.service";
 import type {
   AddCommentDto,
   AssignIssueDto,
+  CitizenVerifyDto,
   CreateIssueDto,
   ListIssuesQuery,
   ResolveIssueDto,
@@ -69,6 +74,7 @@ export class IssuesService {
     private readonly prisma: PrismaService,
     private readonly notify: IssueNotifyService,
     private readonly rules: AssignmentRulesService,
+    private readonly uploads: UploadsService,
   ) {}
 
   // ═══════════════════════════════════════════════════════════════
@@ -457,7 +463,7 @@ export class IssuesService {
     const issue = await this.prisma.issue.findUnique({
       where: { id, categoryId: scope.viewCategoryId ?? undefined },
       include: {
-        category: { select: { id: true, name: true, color: true, icon: true } },
+        category: { select: { id: true, name: true, color: true, icon: true, requireResolutionPhoto: true } },
         mahalla: {
           select: {
             id: true,
@@ -493,7 +499,16 @@ export class IssuesService {
         },
         duplicateOf: { select: { id: true, publicNo: true, title: true } },
         attachments: {
-          select: { id: true, kind: true, path: true, mimeType: true, size: true, originalName: true },
+          select: {
+            id: true,
+            kind: true,
+            path: true,
+            mimeType: true,
+            size: true,
+            originalName: true,
+            purpose: true,
+            uploadedById: true,
+          },
           orderBy: { createdAt: "asc" },
         },
         signal: {
@@ -583,6 +598,8 @@ export class IssuesService {
         .filter(
           (c) =>
             !c.replyToId ||
+            scope.role === "admin" ||
+            scope.role === "owner" ||
             (scope.scopeKind === "district" &&
               (scope.role === "operator" || issue.assigneeId === scope.userId)),
         )
@@ -954,6 +971,53 @@ export class IssuesService {
    * olgan va uni qayta yozish kim qachon qaror qilganini
    * yo'qotardi. Qayta ochish — ALOHIDA amal (`reopen`).
    */
+  async assertCanUploadResolutionMedia(id: string, scope: ScopeContext) {
+    const issue = await this.loadForWrite(id, scope);
+    if (CLOSED_STATUSES.includes(issue.status)) {
+      throw new BadRequestException("Yopilgan murojaatga dalil yuklab bo‘lmaydi");
+    }
+    if (issue.replyDraft) {
+      throw new ConflictException("Javob tasdiqlash kutilmoqda — avval admin qarorini kuting");
+    }
+  }
+
+  private async resolveActiveBotChat(issue: {
+    id: string;
+    source: IssueSource;
+    authorChatId: string | null;
+    citizenId: string | null;
+    sourceMeta: Prisma.JsonValue;
+    citizen: { telegramId: string | null; isBlocked?: boolean; deletedAt?: Date | null } | null;
+  }): Promise<{ chatId: string; citizenId: string | null } | null> {
+    if (issue.citizen?.telegramId && !issue.citizen.isBlocked && !issue.citizen.deletedAt) {
+      return { chatId: issue.citizen.telegramId, citizenId: issue.citizenId };
+    }
+    if (issue.source === IssueSource.signal) {
+      const meta =
+        issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+          ? (issue.sourceMeta as Record<string, unknown>)
+          : null;
+      const senderTgId = typeof meta?.senderTgId === "string" ? meta.senderTgId.trim() : "";
+      if (/^[1-9][0-9]{4,19}$/.test(senderTgId)) {
+        const found = await this.prisma.citizen.findFirst({
+          where: { telegramId: senderTgId, isBlocked: false, deletedAt: null },
+          select: { id: true, telegramId: true },
+        });
+        if (found?.telegramId) {
+          if (!issue.citizenId) {
+            await this.prisma.issue
+              .update({ where: { id: issue.id }, data: { citizenId: found.id } })
+              .catch(() => undefined);
+          }
+          return { chatId: found.telegramId, citizenId: found.id };
+        }
+      }
+      return null;
+    }
+    const fallback = this.replyChatId(issue);
+    return fallback ? { chatId: fallback, citizenId: issue.citizenId } : null;
+  }
+
   async resolve(id: string, dto: ResolveIssueDto, scope: ScopeContext) {
     const issue = await this.loadForWrite(id, scope);
 
@@ -965,19 +1029,23 @@ export class IssuesService {
     if (issue.source !== IssueSource.signal && resolutionText.length < 10)
       throw new BadRequestException("Kamida 10 belgi");
     if (!resolutionText) throw new BadRequestException("Javobni kiriting");
+
+    const resolutionAttachmentRefs = (dto.attachmentTokens ?? [])
+      .slice(0, 5)
+      .map((token) => this.uploads.resolveToken(token))
+      .filter((ref): ref is NonNullable<typeof ref> => ref !== null);
+
+    const isAdminOrOwner = scope.role === "admin" || scope.role === "owner";
     const approving = dto.approveDraft != null;
     if (approving) {
-      if (
-        scope.role === "viewer" ||
-        (scope.role === "operator" && (!scope.districtId || scope.districtId !== issue.mahalla?.districtId))
-      ) {
-        throw new ForbiddenException("Tuman operatori tasdig‘i kerak");
+      if (!isAdminOrOwner) {
+        throw new ForbiddenException("Javoblarni faqat viloyat ma'muri (admin) tasdiqlaydi");
       }
       if (dto.rejected || !issue.replyDraft || dto.approveDraft !== issue.replyDraft) {
         throw new ConflictException("Javob yangilangan. Sahifani qayta oching");
       }
     } else if (issue.replyDraft) {
-      throw new ConflictException("Javob tasdiqlash uchun yuborilgan");
+      throw new ConflictException("Javob viloyat ma'muri (admin) tasdig‘i uchun yuborilgan");
     } else if (!dto.rejected) {
       if (issue.rejectPending) throw new ConflictException("Rad etish so‘rovi ko‘rib chiqilmoqda");
       const evidence =
@@ -1004,32 +1072,86 @@ export class IssuesService {
               ].join("\n"),
               resolutionText,
             );
-      if (review.reason && issue.source === IssueSource.signal) {
+
+      // Additional anti-rubber-stamp checks for non-admin submitters (viewers & district operators).
+      let holdReason: string | null = null;
+      if (!isAdminOrOwner) {
+        const existingResPhotoCount = issue.attachments.length;
+        const totalResPhotos = existingResPhotoCount + resolutionAttachmentRefs.length;
+        if (issue.category.requireResolutionPhoto && totalResPhotos === 0) {
+          holdReason = "Ushbu yo‘nalish uchun natija foto/video dalili majburiy — admin tekshiruvi kerak";
+        }
+        if (!holdReason && review.reason) {
+          holdReason = review.reason;
+        }
+        if (!holdReason) {
+          const normKey = normalizeForRepeatCheck(resolutionText);
+          if (normKey.length >= 12) {
+            const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+            const recentSameActor = await this.prisma.issue.findMany({
+              where: {
+                id: { not: issue.id },
+                OR: [
+                  { reviewedBy: scope.userId, reviewedAt: { gte: since24h }, status: IssueStatus.resolved },
+                  { replyRequester: scope.userId, updatedAt: { gte: since24h }, replyDraft: { not: null } },
+                ],
+              },
+              take: 60,
+              orderBy: { updatedAt: "desc" },
+              select: { resolution: true, replyDraft: true },
+            });
+            const repeatMatches = recentSameActor.filter((row) => {
+              const t = row.resolution ?? row.replyDraft ?? "";
+              return t && normalizeForRepeatCheck(t) === normKey;
+            }).length;
+            if (repeatMatches >= 2) {
+              holdReason = `Bir xil shablon javob 24 soat ichida ${repeatMatches + 1} marta takrorlandi — admin tekshiruvi kerak`;
+            }
+          }
+        }
+      }
+
+      if (holdReason) {
+        const draftText = review.reason ? review.text : review.text || resolutionText;
         const result = await this.prisma.issue.updateMany({
           where: { id, updatedAt: issue.updatedAt, replyDraft: null, status: issue.status },
-          data: { replyDraft: review.text, replyRequester: scope.userId, replyReviewReason: review.reason },
+          data: { replyDraft: draftText, replyRequester: scope.userId, replyReviewReason: holdReason },
         });
         if (result.count !== 1) throw new ConflictException("Murojaat yangilangan");
+        if (resolutionAttachmentRefs.length > 0) {
+          await this.prisma.issueAttachment.createMany({
+            data: resolutionAttachmentRefs.map((ref) => ({
+              issueId: id,
+              kind: ref.kind,
+              path: ref.path,
+              mimeType: ref.mime,
+              size: ref.size,
+              originalName: ref.originalName,
+              purpose: "resolution",
+              uploadedById: scope.userId,
+            })),
+          });
+        }
         await this.prisma.issueComment.create({
           data: {
             issueId: id,
             userId: scope.userId,
             isPublic: false,
-            body: "Tasdiqqa yuborilgan asl javob — " + resolutionText,
+            body: `Admin tasdig‘iga yuborilgan javob (${holdReason}) — ${resolutionText}`,
           },
         });
         void this.notify
-          .notifyDistrictOperatorsApproval({
+          .notifyAdminsApproval({
             districtId: issue.mahalla?.districtId,
             kind: "reply",
             requesterUserId: scope.userId,
             directionName: issue.category.orgName || issue.category.name,
-            reason: review.reason,
-            itemLabel: issue.publicNo + " — " + review.text,
+            reason: holdReason,
+            itemLabel: issue.publicNo + " — " + draftText,
             issueId: id,
           })
           .catch(() => undefined);
-        return { id, replyPending: true, status: issue.status };
+        return { id, replyPending: true, status: issue.status, reason: holdReason };
       }
       if (!review.reason) resolutionText = review.text;
     }
@@ -1120,11 +1242,42 @@ export class IssuesService {
       );
     }
 
+    if (resolutionAttachmentRefs.length > 0) {
+      await this.prisma.issueAttachment.createMany({
+        data: resolutionAttachmentRefs.map((ref) => ({
+          issueId: id,
+          kind: ref.kind,
+          path: ref.path,
+          mimeType: ref.mime,
+          size: ref.size,
+          originalName: ref.originalName,
+          purpose: "resolution",
+          uploadedById: scope.userId,
+        })),
+      });
+    }
+
+    const resolutionPhotos = !dto.rejected
+      ? await this.prisma.issueAttachment.findMany({
+          where: { issueId: id, purpose: "resolution" },
+          orderBy: { createdAt: "asc" },
+          take: 3,
+          select: { kind: true, path: true, originalName: true },
+        })
+      : [];
+
+    const meta =
+      issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+        ? (issue.sourceMeta as Record<string, unknown>)
+        : null;
+    const originalMessage =
+      typeof meta?.originalText === "string" && meta.originalText.trim()
+        ? meta.originalText.trim()
+        : issue.body;
+    const groupTitle = typeof meta?.groupTitle === "string" ? meta.groupTitle : null;
+    const orgLabel = organizationLabel(issue.category, issue.mahalla?.district.name);
+
     if (!dto.rejected && issue.source === IssueSource.signal) {
-      const meta =
-        issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
-          ? (issue.sourceMeta as Record<string, unknown>)
-          : null;
       const groupChatId = typeof meta?.groupChatId === "string" ? meta.groupChatId : null;
       const messageId =
         typeof meta?.messageId === "string" || typeof meta?.messageId === "number" ? meta.messageId : null;
@@ -1153,7 +1306,7 @@ export class IssuesService {
             chatId: groupChatId,
             replyToMessageId: messageId,
             senderName,
-            organizationName: organizationLabel(issue.category, issue.mahalla?.district.name),
+            organizationName: orgLabel,
             resolution: resolutionText,
             botUsername: "e_murojaat_bot",
           });
@@ -1165,7 +1318,7 @@ export class IssuesService {
           chatId: groupChatId,
           replyToMessageId: messageId,
           senderName,
-          organizationName: organizationLabel(issue.category, issue.mahalla?.district.name),
+          organizationName: orgLabel,
           resolution: resolutionText,
           botUsername: "e_murojaat_bot",
         });
@@ -1176,23 +1329,54 @@ export class IssuesService {
         (updated as Record<string, unknown>).waitingForSiblings = true;
         (updated as Record<string, unknown>).pendingCount = pendingCount;
       }
-      if (issue.citizen?.telegramId) {
-        await this.notify.sendResolution({
-          chatId: issue.citizen.telegramId,
+      // Dual delivery: if the group author also has an active bot chat, send their appeal & official reply to bot!
+      const botTarget = await this.resolveActiveBotChat(issue);
+      if (botTarget?.chatId) {
+        const botDelivered = await this.notify.sendResolution({
+          chatId: botTarget.chatId,
+          issueId: updated.id,
           publicNo: updated.publicNo,
           title: updated.title,
+          originalMessage,
+          organizationName: orgLabel,
+          groupTitle,
           resolution: resolutionText,
           rejected: false,
+          resolutionPhotos,
         });
+        if (botDelivered) {
+          await this.prisma.issue
+            .update({
+              where: { id },
+              data: { botNotifiedAt: new Date(), citizenVerifyStatus: "pending" },
+            })
+            .catch(() => undefined);
+        }
       }
     } else {
-      await this.notify.sendResolution({
-        chatId: this.replyChatId(issue),
-        publicNo: updated.publicNo,
-        title: updated.title,
-        resolution: resolutionText,
-        rejected: Boolean(dto.rejected),
-      });
+      const botTarget = await this.resolveActiveBotChat(issue);
+      if (botTarget?.chatId) {
+        const botDelivered = await this.notify.sendResolution({
+          chatId: botTarget.chatId,
+          issueId: updated.id,
+          publicNo: updated.publicNo,
+          title: updated.title,
+          originalMessage,
+          organizationName: orgLabel,
+          groupTitle,
+          resolution: resolutionText,
+          rejected: Boolean(dto.rejected),
+          resolutionPhotos,
+        });
+        if (botDelivered && !dto.rejected) {
+          await this.prisma.issue
+            .update({
+              where: { id },
+              data: { botNotifiedAt: new Date(), citizenVerifyStatus: "pending" },
+            })
+            .catch(() => undefined);
+        }
+      }
     }
 
     if (!dto.rejected && issue.citizenId) {
@@ -1357,11 +1541,9 @@ export class IssuesService {
 
   async returnReply(id: string, note: string, scope: ScopeContext) {
     const issue = await this.loadForWrite(id, scope);
-    if (
-      scope.role === "viewer" ||
-      (scope.role === "operator" && (!scope.districtId || scope.districtId !== issue.mahalla?.districtId))
-    )
-      throw new ForbiddenException();
+    if (scope.role !== "admin" && scope.role !== "owner") {
+      throw new ForbiddenException("Javobni faqat viloyat ma'muri (admin) qaytara oladi");
+    }
     if (!issue.replyDraft || !note.trim()) throw new BadRequestException("Javob yoki izoh yo‘q");
     await this.prisma.issue.update({
       where: { id, updatedAt: issue.updatedAt },
@@ -1566,13 +1748,22 @@ export class IssuesService {
       });
 
       for (const duplicate of duplicates) {
-        await this.notify.sendResolution({
+        const botDelivered = await this.notify.sendResolution({
           chatId: this.replyChatId(duplicate),
+          issueId: duplicate.id,
           publicNo: duplicate.publicNo,
           title: duplicate.title,
           resolution,
           rejected: Boolean(dto.rejected),
         });
+        if (botDelivered && !dto.rejected) {
+          await this.prisma.issue
+            .update({
+              where: { id: duplicate.id },
+              data: { botNotifiedAt: new Date(), citizenVerifyStatus: "pending" },
+            })
+            .catch(() => undefined);
+        }
 
         if (!dto.rejected && duplicate.citizenId) {
           await this.prisma.citizen
@@ -1611,6 +1802,10 @@ export class IssuesService {
         resolution: null,
         reviewedBy: null,
         reviewedAt: null,
+        botNotifiedAt: null,
+        citizenVerifyStatus: null,
+        citizenVerifiedAt: null,
+        citizenVerifyNote: null,
       },
       select: { id: true, status: true },
     });
@@ -1684,9 +1879,207 @@ export class IssuesService {
             });
         }
       }
+      // Mirror public clarifying question on group-originated appeals into the author's active bot chat too.
+      if (group) {
+        const botTarget = await this.resolveActiveBotChat(issue);
+        if (botTarget?.chatId) {
+          const origText =
+            typeof meta.originalText === "string" && meta.originalText.trim()
+              ? meta.originalText.trim()
+              : issue.body;
+          const grpTitle = typeof meta.groupTitle === "string" ? meta.groupTitle : null;
+          const botMessageId = await this.notify.postComment({
+            chatId: botTarget.chatId,
+            publicNo: issue.publicNo,
+            commentId: comment.id,
+            body: comment.body,
+            title: issue.category.orgName || issue.category.name,
+            originalMessage: origText,
+            groupTitle: grpTitle,
+            canReply: true,
+          });
+          if (botMessageId) {
+            await this.prisma.commentPost
+              .create({
+                data: {
+                  chatId: botTarget.chatId,
+                  messageId: botMessageId,
+                  senderId: botTarget.chatId,
+                  commentId: comment.id,
+                },
+              })
+              .catch(() => undefined);
+            if (delivery === "failed") delivery = "bot";
+          }
+        }
+      }
     }
     await this.prisma.issueComment.update({ where: { id: comment.id }, data: { delivery } });
     return { ...comment, delivery };
+  }
+
+  async recordCitizenVerification(dto: CitizenVerifyDto) {
+    const issue = await this.prisma.issue.findUnique({
+      where: { id: dto.issueId },
+      select: {
+        id: true,
+        publicNo: true,
+        status: true,
+        source: true,
+        sourceMeta: true,
+        authorChatId: true,
+        citizenId: true,
+        citizenVerifyStatus: true,
+        resolution: true,
+        operatorTask: true,
+        category: { select: { name: true, orgName: true } },
+        mahalla: { select: { districtId: true } },
+        citizen: { select: { id: true, telegramId: true } },
+      },
+    });
+    if (!issue) throw new NotFoundException("Murojaat topilmadi");
+
+    const meta =
+      issue.sourceMeta && typeof issue.sourceMeta === "object" && !Array.isArray(issue.sourceMeta)
+        ? (issue.sourceMeta as Record<string, unknown>)
+        : null;
+    const senderTgId = typeof meta?.senderTgId === "string" ? meta.senderTgId.trim() : "";
+    const isAuthor =
+      issue.citizen?.telegramId === dto.telegramId ||
+      issue.authorChatId === dto.telegramId ||
+      (senderTgId && senderTgId === dto.telegramId);
+    if (!isAuthor) {
+      throw new ForbiddenException("Faqat murojaat muallifi tasdiqlay oladi");
+    }
+
+    if (issue.status !== IssueStatus.resolved) {
+      return {
+        ok: false,
+        alreadyHandled: true,
+        status: issue.status,
+        publicNo: issue.publicNo,
+        message: "Bu murojaat hozir qayta ko‘rib chiqilmoqda yoki ochiq holatda.",
+      };
+    }
+
+    const now = new Date();
+    const cleanNote = dto.note?.trim() || null;
+
+    if (dto.confirmed) {
+      await this.prisma.issue.update({
+        where: { id: issue.id },
+        data: {
+          citizenVerifyStatus: "confirmed",
+          citizenVerifiedAt: now,
+          citizenVerifyNote: cleanNote,
+        },
+      });
+      await this.prisma.issueComment.create({
+        data: {
+          issueId: issue.id,
+          citizenId: issue.citizenId,
+          isPublic: false,
+          delivery: "privateReply",
+          body: cleanNote
+            ? `✅ Fuqaro bot orqali muammo hal qilinganini tasdiqladi: ${cleanNote}`
+            : "✅ Fuqaro bot orqali muammo hal qilinganini tasdiqladi.",
+        },
+      });
+      this.logger.log(`[AUDIT] issue.citizen_confirmed issueId=${issue.id} publicNo=${issue.publicNo}`);
+      return {
+        ok: true,
+        status: "confirmed",
+        publicNo: issue.publicNo,
+        message: "✅ Tasdiqlaganingiz uchun rahmat! Murojaatingiz muvaffaqiyatli yopildi.",
+      };
+    }
+
+    const disputeReason = cleanNote || "Fuqaro muammo amalda hal bo‘lmaganini bildirdi";
+
+    // Optionally save a dispute photo/video sent by citizen in Telegram bot.
+    if (dto.fileId && env.botToken) {
+      try {
+        const gfRes = await fetch(`https://api.telegram.org/bot${env.botToken}/getFile`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file_id: dto.fileId }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const gfJson = (await gfRes.json()) as {
+          ok?: boolean;
+          result?: { file_path?: string; file_size?: number };
+        };
+        if (gfJson?.ok && gfJson.result?.file_path && (gfJson.result.file_size ?? 0) <= MAX_FILE_SIZE) {
+          const dlRes = await fetch(
+            `https://api.telegram.org/file/bot${env.botToken}/${gfJson.result.file_path}`,
+            { signal: AbortSignal.timeout(45_000) },
+          );
+          if (dlRes.ok) {
+            const buf = Buffer.from(await dlRes.arrayBuffer());
+            const saved = await this.uploads.save({ buffer: buf, size: buf.length }, ["photo", "video"]);
+            const ref = this.uploads.resolveToken(saved.token);
+            if (ref) {
+              await this.prisma.issueAttachment.create({
+                data: {
+                  issueId: issue.id,
+                  kind: ref.kind,
+                  path: ref.path,
+                  mimeType: ref.mime,
+                  size: ref.size,
+                  originalName: ref.originalName,
+                  purpose: "citizen_dispute",
+                },
+              });
+            }
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Dispute media yuklanmadi (${issue.publicNo}): ${(err as Error).message}`);
+      }
+    }
+
+    await this.prisma.issue.update({
+      where: { id: issue.id },
+      data: {
+        citizenVerifyStatus: "disputed",
+        citizenVerifiedAt: now,
+        citizenVerifyNote: disputeReason,
+        operatorTask: "recheck",
+        operatorToken: randomUUID(),
+        operatorReason: disputeReason,
+        operatorRequester: null,
+        operatorRequestedAt: now,
+      },
+    });
+    await this.prisma.issueComment.create({
+      data: {
+        issueId: issue.id,
+        citizenId: issue.citizenId,
+        isPublic: false,
+        delivery: "privateReply",
+        body: `❌ Fuqaro muammo hal bo‘lmaganini bildirdi (admin qayta tekshiruviga yuborildi): ${disputeReason}`,
+      },
+    });
+
+    this.logger.log(`[AUDIT] issue.citizen_disputed issueId=${issue.id} publicNo=${issue.publicNo}`);
+    void this.notify
+      .notifyAdminsApproval({
+        districtId: issue.mahalla?.districtId,
+        kind: "recheck",
+        issueId: issue.id,
+        directionName: issue.category.orgName || issue.category.name,
+        itemLabel: issue.publicNo,
+        reason: disputeReason,
+      })
+      .catch(() => undefined);
+
+    return {
+      ok: true,
+      status: "disputed",
+      publicNo: issue.publicNo,
+      message:
+        "🔄 E’tirozingiz qabul qilindi va viloyat ma’muriyatiga (admin) qayta tekshirish uchun yuborildi.",
+    };
   }
 
   async openThread({ senderId, commentId }: import("./dto/issues.dto").OpenThreadDto) {
@@ -1779,12 +2172,16 @@ export class IssuesService {
         mahallaId: true,
         authorChatId: true,
         citizenId: true,
-        category: { select: { name: true, orgName: true, slaHours: true } },
+        category: { select: { name: true, orgName: true, slaHours: true, requireResolutionPhoto: true } },
         // ⚠️ MOBIL MUROJAATDA `authorChatId` NULL: javob fuqaroning
         // SHAXSIY chatiga (`citizen.telegramId`) boradi. Manzilni bir
         // joydan o'qiymiz — `replyChatId` ikkisidan mavjudini tanlaydi.
-        citizen: { select: { telegramId: true } },
+        citizen: { select: { telegramId: true, isBlocked: true, deletedAt: true } },
         mahalla: { select: { districtId: true, district: { select: { name: true } } } },
+        attachments: {
+          where: { purpose: "resolution" },
+          select: { id: true, kind: true, path: true, originalName: true },
+        },
       },
     });
     if (!issue) throw new NotFoundException("Muammo topilmadi");

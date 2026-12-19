@@ -56,6 +56,7 @@ export class CategoriesService {
       orgName: category.orgName,
       sortOrder: category.sortOrder,
       isActive: category.isActive,
+      requireResolutionPhoto: category.requireResolutionPhoto,
       issueCount: category._count.issues,
     }));
   }
@@ -122,6 +123,7 @@ export class CategoriesService {
         slaHours: dto.slaHours ?? 72,
         orgName: dto.orgName?.trim() || null,
         sortOrder: dto.sortOrder ?? 0,
+        requireResolutionPhoto: dto.requireResolutionPhoto ?? false,
       },
     });
 
@@ -151,6 +153,9 @@ export class CategoriesService {
         ...(dto.orgName !== undefined ? { orgName: dto.orgName?.trim() || null } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.requireResolutionPhoto !== undefined
+          ? { requireResolutionPhoto: dto.requireResolutionPhoto }
+          : {}),
       },
     });
 

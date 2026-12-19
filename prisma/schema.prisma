@@ -768,6 +768,9 @@ model IssueCategory {
   /// Qattiq o'chirish tarixni buzardi.
   isActive Boolean @default(true) @map("is_active")
 
+  /// Hal qilinganda ijrochidan foto/video dalil talab qilinsinmi.
+  requireResolutionPhoto Boolean @default(false) @map("require_resolution_photo")
+
   /// ── KICHIK YO'NALISH (ota-bola) ───────────────────────
   ///
   /// ⚠️ IKKINCHI RO'YXAT OCHILMADI, SHU RO'YXAT CHUQURLASHTIRILDI.
@@ -963,6 +966,13 @@ model Issue {
   rejectReviewedAt    DateTime? @map("reject_reviewed_at")
   rejectReviewNote    String?   @map("reject_review_note")
 
+  /// Fuqaroning bot orqali natijani tasdiqlashi (`pending` | `confirmed` | `disputed`).
+  citizenVerifyStatus String?   @map("citizen_verify_status")
+  citizenVerifiedAt   DateTime? @map("citizen_verified_at")
+  citizenVerifyNote   String?   @map("citizen_verify_note")
+  /// Guruh yoki bot murojaati bo'yicha fuqaroning shaxsiy bot chatiga javob yetkazilgan vaqt.
+  botNotifiedAt       DateTime? @map("bot_notified_at")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -993,6 +1003,7 @@ model Issue {
   @@index([signalGroupKey])
   @@index([source, occurredAt])
   @@index([rejectPending])
+  @@index([citizenVerifyStatus])
   @@map("issues")
 }
 
@@ -1025,11 +1036,16 @@ model IssueAttachment {
   /// hech qachon yo'l sifatida ishlatilmaydi.
   originalName String? @map("original_name")
 
+  /// `citizen` (fuqaro dalili) | `resolution` (ijrochi natija dalili) | `citizen_dispute` (fuqaro e'tirozi).
+  purpose      String  @default("citizen")
+  uploadedById String? @map("uploaded_by_id")
+
   createdAt DateTime @default(now()) @map("created_at")
 
   issue Issue @relation(fields: [issueId], references: [id], onDelete: Cascade)
 
   @@index([issueId, createdAt])
+  @@index([issueId, purpose])
   @@map("issue_attachments")
 }
 

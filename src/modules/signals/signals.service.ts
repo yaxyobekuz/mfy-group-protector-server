@@ -540,7 +540,7 @@ export class SignalsService {
                 merged++;
                 if(createdRow.alert){
                   const item=createdRow.alert;
-                  void this.notify.notifyDistrictOperatorsApproval({kind:"recheck",districtId:item.mahalla?.districtId,
+                  void this.notify.notifyAdminsApproval({kind:"recheck",districtId:item.mahalla?.districtId,
                     issueId:item.id,requesterUserId:"",directionName:categoryName(catId),itemLabel:item.publicNo,reason:raw}).catch(()=>undefined);
                 }
                 continue;

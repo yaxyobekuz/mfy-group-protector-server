@@ -67,23 +67,33 @@ export class BotStaffService {
     districtId: string | null;
     permissions: string[];
   }): Promise<number | undefined> {
+    const closed: IssueStatus[] = [IssueStatus.resolved, IssueStatus.rejected];
+    if (user.role === "admin" || user.role === "owner") {
+      const mahallaWhere =
+        user.scopeKind === "district" && user.districtId ? { mahalla: { districtId: user.districtId } } : {};
+      const [replies, rechecks] = await Promise.all([
+        this.prisma.issue.count({
+          where: { ...mahallaWhere, replyDraft: { not: null }, status: { notIn: closed } },
+        }),
+        this.prisma.issue.count({
+          where: { ...mahallaWhere, operatorTask: "recheck" },
+        }),
+      ]);
+      return replies + rechecks;
+    }
     if (user.role !== "operator" || user.scopeKind !== "district" || !user.districtId) {
       return undefined;
     }
-    const closed: IssueStatus[] = [IssueStatus.resolved, IssueStatus.rejected];
-    const [signals, replies, issues, reviews, reminders] = await Promise.all([
+    const [signals, issues, transfers, reminders] = await Promise.all([
       this.prisma.groupSignal.count({
         where: { status: SignalStatus.dismiss_pending, group: { mahalla: { districtId: user.districtId } } },
-      }),
-      this.prisma.issue.count({
-        where: { mahalla: { districtId: user.districtId }, replyDraft: { not: null }, status: { notIn: closed } },
       }),
       this.prisma.issue.count({
         where: { mahalla: { districtId: user.districtId }, rejectPending: true, status: { notIn: closed } },
       }),
       user.permissions.includes("issues.assign")
         ? this.prisma.issue.count({
-            where: { mahalla: { districtId: user.districtId }, operatorTask: { not: null } },
+            where: { mahalla: { districtId: user.districtId }, operatorTask: "transfer" },
           })
         : Promise.resolve(0),
       user.permissions.includes("broadcast.district_remind")
@@ -97,7 +107,7 @@ export class BotStaffService {
           })
         : Promise.resolve(0),
     ]);
-    return signals + replies + issues + reviews + reminders;
+    return signals + issues + transfers + reminders;
   }
 
   private formatStaffUser(

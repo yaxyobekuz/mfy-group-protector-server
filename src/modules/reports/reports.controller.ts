@@ -15,8 +15,16 @@ import { ReportsSvodService } from "./reports-svod.service";
 import { ReportsAxborotService } from "./reports-axborot.service";
 import { ReportsBreakdownService } from "./reports-breakdown.service";
 import { ReportsRatingsService } from "./reports-ratings.service";
+import { ReportsResolutionsService } from "./reports-resolutions.service";
 import { ReportsTimeAiService } from "./reports-time-ai.service";
-import { DailyQuery, MapQuery, ReportQuery, SvodQuery, TimeAnalysisQuery } from "./dto/reports.dto";
+import {
+  DailyQuery,
+  MapQuery,
+  ReportQuery,
+  ResolutionExportQuery,
+  SvodQuery,
+  TimeAnalysisQuery,
+} from "./dto/reports.dto";
 
 @Controller("reports")
 export class ReportsController {
@@ -29,7 +37,17 @@ export class ReportsController {
     private readonly breakdownService: ReportsBreakdownService,
     private readonly ratingsService: ReportsRatingsService,
     private readonly timeAiService: ReportsTimeAiService,
+    private readonly resolutionsService: ReportsResolutionsService,
   ) {}
+
+  @Get("resolution-quality")
+  resolutionQuality(
+    @CurrentUser() user: RequestUser,
+    @Query() query: ResolutionExportQuery,
+  ) {
+    this.resolutionsService.assertCanAccess(user);
+    return this.resolutionsService.qualitySummary(toScope(user), query);
+  }
 
   @Get("time-analysis")
   timeAnalysis(@CurrentUser() user: RequestUser, @Query() query: TimeAnalysisQuery) {
@@ -243,6 +261,17 @@ export class ReportsController {
     response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     response.setHeader("Content-Length", file.length);
     response.end(file);
+  }
+
+  @Get("export/resolutions")
+  async exportResolutions(
+    @CurrentUser() user: RequestUser,
+    @Query() query: ResolutionExportQuery,
+    @Res() response: Response,
+  ): Promise<void> {
+    this.resolutionsService.assertCanAccess(user);
+    const { filename, file } = await this.resolutionsService.exportXlsx(toScope(user), query);
+    this.sendFile(response, filename, file);
   }
 
   @Get("export/:kind")

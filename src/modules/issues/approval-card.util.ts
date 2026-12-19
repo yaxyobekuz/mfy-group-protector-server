@@ -237,13 +237,15 @@ export function renderReplyApprovalCard(input: {
   replyReviewReason: string | null;
   requester: { firstName?: string | null; lastName?: string | null; username?: string | null; phone?: string | null } | null;
   attachmentCount: number;
+  resolutionPhotoCount?: number;
 }): RenderedApprovalCard {
   const panelUrl = `${ADMIN_PANEL_URL}/issues/${encodeURIComponent(input.id)}#reply-review`;
   const hudud = [input.districtName, input.mahallaName].filter(Boolean).join(" · ") || "Belgilanmagan";
   const citizenMsg = clip(input.originalText || input.body || input.title, 950);
+  const resPhotos = input.resolutionPhotoCount ?? 0;
 
   const lines: string[] = [
-    `✉️ <b>Tasdiqlash · Guruhga javob</b> · <code>${esc(input.publicNo)}</code>`,
+    `✉️ <b>Admin tasdig‘i · Yakuniy javob</b> · <code>${esc(input.publicNo)}</code>`,
     "",
     `📍 <b>Hudud:</b> ${esc(hudud)}`,
     `🏷 <b>Tashkilot:</b> ${esc(input.orgName || input.categoryName)}`,
@@ -252,8 +254,13 @@ export function renderReplyApprovalCard(input: {
   if (input.dueAt) {
     lines.push(`🕒 <b>Muddat:</b> ${esc(formatDateTimeUz(input.dueAt))}`);
   }
+  lines.push(
+    resPhotos > 0
+      ? `📷 <b>Natija dalili:</b> ${resPhotos} ta foto/video biriktirilgan`
+      : "⚠️ <b>Natija dalili:</b> foto/video biriktirilmagan",
+  );
   if (input.attachmentCount > 0) {
-    lines.push(`📎 <b>Biriktirilgan fayllar:</b> ${input.attachmentCount} ta`);
+    lines.push(`📎 <b>Jami fayllar:</b> ${input.attachmentCount} ta`);
   }
 
   lines.push(
@@ -427,12 +434,16 @@ export function renderRecheckApprovalCard(input: {
   resolution: string | null;
   groupReplySentAt: Date | null;
   citizenComplaint: string | null;
+  attachmentCount?: number;
+  resolutionPhotoCount?: number;
 }): RenderedApprovalCard {
   const panelUrl = `${ADMIN_PANEL_URL}/issues/${encodeURIComponent(input.id)}`;
   const hudud = [input.districtName, input.mahallaName].filter(Boolean).join(" · ") || "Belgilanmagan";
+  const totalFiles = input.attachmentCount ?? 0;
+  const resPhotos = input.resolutionPhotoCount ?? 0;
 
   const lines: string[] = [
-    `🔄 <b>Tasdiqlash · Muammo hal bo‘lmagan (qayta shikoyat)</b> · <code>${esc(input.publicNo)}</code>`,
+    `🔄 <b>Admin tekshiruvi · Muammo hal bo‘lmagan (e’tiroz)</b> · <code>${esc(input.publicNo)}</code>`,
     "",
     `📍 <b>Hudud:</b> ${esc(hudud)}`,
     `🏷 <b>Yo‘nalish:</b> ${esc(input.categoryName)}`,
@@ -440,21 +451,29 @@ export function renderRecheckApprovalCard(input: {
   if (input.assigneeName) {
     lines.push(`🧑‍💼 <b>Mas’ul:</b> ${esc(input.assigneeName)}`);
   }
+  lines.push(
+    resPhotos > 0
+      ? `📷 <b>Ijrochi dalili:</b> ${resPhotos} ta`
+      : "⚠️ <b>Ijrochi dalili:</b> biriktirilmagan",
+  );
 
   lines.push(
     "",
     `✅ <b>Avvalgi javob${input.groupReplySentAt ? ` (${esc(formatDateTimeUz(input.groupReplySentAt))})` : ""}:</b>`,
     `<blockquote>${esc(clip(input.resolution, 1000) || "—")}</blockquote>`,
     "",
-    "🚨 <b>Fuqaroning yangi xabari:</b>",
+    "🚨 <b>Fuqaroning e’tirozi / yangi xabari:</b>",
     `<blockquote>${esc(clip(input.citizenComplaint, 1000) || "—")}</blockquote>`,
   );
 
   const buttons: TelegramInlineButton[][] = [
     [{ text: "🔄 Murojaatni qayta ochish", callback_data: `ap:ok:c:${input.id}` }],
     [{ text: "✅ Yopiq qoldirish", callback_data: `ap:rt:c:${input.id}` }],
-    [{ text: "🌐 Panelda ochish", url: panelUrl }],
   ];
+  if (totalFiles > 0) {
+    buttons.push([{ text: `📎 Rasmlarni ko‘rish (${totalFiles})`, callback_data: `ap:md:${input.id}` }]);
+  }
+  buttons.push([{ text: "🌐 Panelda ochish", url: panelUrl }]);
 
   return {
     kind: "recheck",
@@ -463,6 +482,7 @@ export function renderRecheckApprovalCard(input: {
     html: lines.join("\n"),
     buttons,
     panelUrl,
+    attachmentCount: totalFiles,
   };
 }
 

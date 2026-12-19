@@ -8,6 +8,7 @@ import {
   Get,
   Param,
   Post,
+  Query,
 } from "@nestjs/common";
 import { IsBoolean, IsString, Length, IsOptional } from "class-validator";
 import type { Prisma } from "@prisma/client";
@@ -116,10 +117,24 @@ export class IssueReviewsController {
   }
   @Get()
   @RequirePermissions("issues.assign")
-  async queue(@CurrentUser() user: RequestUser) {
-    const districtId = this.district(user, "operator");
+  async queue(@CurrentUser() user: RequestUser, @Query("districtId") queryDistrictId?: string) {
+    const isAdmin = user.role === "admin" || user.role === "owner";
+    let where: Prisma.IssueWhereInput;
+
+    if (isAdmin) {
+      const effectiveDistrict =
+        user.scopeKind === "province" ? queryDistrictId?.trim() || undefined : user.districtId ?? undefined;
+      where = {
+        operatorTask: "recheck",
+        ...(effectiveDistrict ? { mahalla: { districtId: effectiveDistrict } } : {}),
+      };
+    } else {
+      const districtId = this.district(user, "operator");
+      where = { mahalla: { districtId }, operatorTask: "transfer" };
+    }
+
     const rows = await this.db.issue.findMany({
-      where: { mahalla: { districtId }, operatorTask: { not: null } },
+      where,
       orderBy: { operatorRequestedAt: "asc" },
       select: {
         id: true,
@@ -128,7 +143,7 @@ export class IssueReviewsController {
         body: true,
         sourceMeta: true,
         category: { select: { name: true } },
-        mahalla: { select: { name: true } },
+        mahalla: { select: { name: true, district: { select: { name: true } } } },
         operatorTask: true,
         operatorReason: true,
         operatorToken: true,
@@ -137,6 +152,12 @@ export class IssueReviewsController {
         resolution: true,
         groupReplySentAt: true,
         operatorRequester: true,
+        citizenVerifyStatus: true,
+        citizenVerifyNote: true,
+        attachments: {
+          select: { id: true, kind: true, path: true, purpose: true, originalName: true },
+          orderBy: { createdAt: "asc" },
+        },
       },
     });
     const target = await this.db.issueCategory.findMany({
@@ -161,21 +182,41 @@ export class IssueReviewsController {
   @Post(":id/decision")
   @RequirePermissions("issues.assign")
   async decide(@Param("id") id: string, @Body() dto: Decision, @CurrentUser() user: RequestUser) {
-    const districtId = this.district(user, "operator");
+    const isAdmin = user.role === "admin" || user.role === "owner";
+    const isDistrictOperator = user.role === "operator" && user.scopeKind === "district" && Boolean(user.districtId);
+    if (!isAdmin && !isDistrictOperator) {
+      throw new ForbiddenException("Faqat ma'mur yoki hudud operatori qaror chiqara oladi");
+    }
     const note = dto.note?.trim();
     if (!dto.approve && (!note || note.length < 5)) throw new BadRequestException("Qaror sababini yozing");
     const result = await this.db.$transaction(async (tx) => {
       const issue = await tx.issue.findFirst({
-        where: { id, mahalla: { districtId }, operatorToken: dto.token, operatorTask: { not: null } },
-        include: { category: { select: { name: true } } },
+        where: {
+          id,
+          operatorToken: dto.token,
+          operatorTask: { not: null },
+          ...(!isAdmin ? { mahalla: { districtId: user.districtId! } } : {}),
+          ...(isAdmin && user.scopeKind === "district" && user.districtId
+            ? { mahalla: { districtId: user.districtId } }
+            : {}),
+        },
+        include: {
+          category: { select: { name: true } },
+          mahalla: { select: { districtId: true } },
+        },
       });
       if (!issue || issue.operatorRequester === user.id)
         throw new ConflictException("So‘rov yangilangan yoki topilmadi");
       const transfer = issue.operatorTask === "transfer";
+      if (!transfer && !isAdmin) {
+        throw new ForbiddenException("Qayta tekshiruvni faqat viloyat ma'muri (admin) ko‘rib chiqadi");
+      }
       const data: Prisma.IssueUncheckedUpdateManyInput = { ...pending };
-      let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Avvalgi qaror saqlandi";
+      let audit = transfer ? "Yo‘nalish o‘zgartirilmadi" : "Admin avvalgi qarorni saqladi";
       let notify: string | null = null;
       if (dto.approve && transfer) {
+        const districtId = issue.mahalla?.districtId;
+        if (!districtId) throw new BadRequestException("Murojaat hududi belgilanmagan");
         if (
           !issue.operatorTargetId ||
           issue.rejectPending ||
@@ -205,8 +246,12 @@ export class IssueReviewsController {
         data.reviewedAt = null;
         data.reviewedBy = null;
         data.groupReplySentAt = null;
+        data.botNotifiedAt = null;
+        data.citizenVerifyStatus = null;
+        data.citizenVerifiedAt = null;
+        data.citizenVerifyNote = null;
         notify = issue.assigneeId;
-        audit = "Operator qayta ochdi · Avvalgi javob · " + (issue.resolution ?? "");
+        audit = "Admin qayta ochdi · Avvalgi javob · " + (issue.resolution ?? "");
       }
       const updated = await tx.issue.updateMany({
         where: { id, updatedAt: issue.updatedAt, operatorToken: dto.token },

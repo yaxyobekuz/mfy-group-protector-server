@@ -89,3 +89,14 @@ export class TimeAnalysisQuery {
 
   @IsOptional() @Transform(toOptionalBool) @IsBoolean() refresh?: boolean;
 }
+
+export class ResolutionExportQuery {
+  @IsOptional() @IsString() @MaxLength(40) from?: string;
+  @IsOptional() @IsString() @MaxLength(40) to?: string;
+  @IsOptional() @IsString() @MaxLength(64) districtId?: string;
+  @IsOptional() @IsString() @MaxLength(64) categoryId?: string;
+  @IsOptional() @IsString() @MaxLength(20) role?: "owner" | "admin" | "operator" | "viewer";
+  @IsOptional() @IsString() @MaxLength(64) userId?: string;
+  @IsOptional() @IsString() @MaxLength(20) status?: "resolved" | "rejected" | "closed";
+  @IsOptional() @IsString() @MaxLength(20) citizenVerifyStatus?: "confirmed" | "disputed" | "pending";
+}

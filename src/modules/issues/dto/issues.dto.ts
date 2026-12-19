@@ -113,6 +113,13 @@ export class ResolveIssueDto {
 
   /** `true` → rad etildi, `false`/berilmagan → hal qilindi. */
   @IsOptional() @IsBoolean() rejected?: boolean;
+
+  /** Ijrochi yuklagan natija foto/video dalillari (imzolangan tokenlar). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsString({ each: true })
+  attachmentTokens?: string[];
 }
 
 export class ReturnApprovalDto {
@@ -156,6 +163,7 @@ export class CreateCategoryDto {
   @IsOptional() @IsString() @MaxLength(160) orgName?: string;
 
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) sortOrder?: number;
+  @IsOptional() @IsBoolean() requireResolutionPhoto?: boolean;
 }
 
 export class UpdateCategoryDto {
@@ -175,6 +183,7 @@ export class UpdateCategoryDto {
   @IsOptional() @IsString() @MaxLength(160) orgName?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) sortOrder?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOptional() @IsBoolean() requireResolutionPhoto?: boolean;
 }
 
 // ── IJROCHI QOIDASI (TUMAN × YO'NALISH → XODIM) ────────────────────
@@ -236,4 +245,12 @@ export class CitizenReplyDto {
   @Matches(/^[1-9][0-9]{0,19}$/) messageId!:string;
   @Matches(/^[1-9][0-9]{0,19}$/) replyTo!:string;
   @IsString() @Length(1,4096) text!:string;
+}
+
+export class CitizenVerifyDto {
+  @Matches(/^[1-9][0-9]{0,19}$/) telegramId!: string;
+  @IsString() @Length(8, 64) issueId!: string;
+  @IsBoolean() confirmed!: boolean;
+  @IsOptional() @IsString() @MaxLength(2000) note?: string;
+  @IsOptional() @IsString() @MaxLength(256) fileId?: string;
 }
