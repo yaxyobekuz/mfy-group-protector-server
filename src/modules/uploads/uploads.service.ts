@@ -87,9 +87,9 @@ export class UploadsService {
       throw new BadRequestException("Fayl juda katta (eng ko'pi 25 MB)");
     }
 
-    const signature = this.detect(file.buffer);
+    const signature = this.detect(file.buffer, file.originalname);
     const allowedLabel = allowedKinds.includes("document")
-      ? "surat, video yoki PDF hujjat"
+      ? "surat, video yoki hujjat (PDF, Word, Excel)"
       : allowedKinds.includes("video")
         ? "surat yoki video"
         : "surat";
@@ -151,7 +151,10 @@ export class UploadsService {
   /**
    * Fayl boshidagi baytlarni ro'yxatdagi imzolar bilan solishtiradi.
    */
-  private detect(buffer: Buffer): (typeof SIGNATURES)[number] | null {
+  private detect(
+    buffer: Buffer,
+    originalname?: string,
+  ): (typeof SIGNATURES)[number] | null {
     for (const sig of SIGNATURES) {
       const offset = sig.offset ?? 0;
       if (buffer.length < offset + sig.magic.length) continue;
@@ -168,6 +171,58 @@ export class UploadsService {
       }
 
       if (match) return sig;
+    }
+
+    // Safe Office documents (.docx / .xlsx / .doc / .xls) — strictly verified by BOTH magic bytes
+    // AND internal OOXML structure/extension so arbitrary .zip/.apk/.exe stay blocked.
+    const lowerName = (originalname ?? "").trim().toLowerCase();
+    const isZipMagic =
+      buffer.length >= 4 &&
+      buffer[0] === 0x50 &&
+      buffer[1] === 0x4b &&
+      buffer[2] === 0x03 &&
+      buffer[3] === 0x04;
+    if (isZipMagic && buffer.includes(Buffer.from("[Content_Types].xml"))) {
+      if (lowerName.endsWith(".docx") && buffer.includes(Buffer.from("word/"))) {
+        return {
+          kind: "document",
+          mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          ext: ".docx",
+          magic: [0x50, 0x4b, 0x03, 0x04],
+        };
+      }
+      if (lowerName.endsWith(".xlsx") && buffer.includes(Buffer.from("xl/"))) {
+        return {
+          kind: "document",
+          mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          ext: ".xlsx",
+          magic: [0x50, 0x4b, 0x03, 0x04],
+        };
+      }
+    }
+
+    const isOle2Magic =
+      buffer.length >= 8 &&
+      buffer[0] === 0xd0 &&
+      buffer[1] === 0xcf &&
+      buffer[2] === 0x11 &&
+      buffer[3] === 0xe0 &&
+      buffer[4] === 0xa1 &&
+      buffer[5] === 0xb1 &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0xe1;
+    if (isOle2Magic) {
+      if (lowerName.endsWith(".doc")) {
+        return { kind: "document", mime: "application/msword", ext: ".doc", magic: [0xd0, 0xcf] };
+      }
+      if (lowerName.endsWith(".xls")) {
+        return {
+          kind: "document",
+          mime: "application/vnd.ms-excel",
+          ext: ".xls",
+          magic: [0xd0, 0xcf],
+        };
+      }
     }
 
     return null;

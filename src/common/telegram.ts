@@ -225,6 +225,7 @@ export const sendMedia = async (
     fileId?: string | null;
     mediaName?: string | null;
     caption?: string;
+    replyToMessageId?: number | string | null;
     options?: SendOptions;
   },
 ): Promise<TelegramResult> => {
@@ -241,12 +242,22 @@ export const sendMedia = async (
   const caption = truncateTelegramCaption(params.caption);
   const opts = params.options ?? {};
   const rm = replyMarkup(opts.buttons);
+  const replyMsgId =
+    params.replyToMessageId !== undefined && params.replyToMessageId !== null
+      ? Number(params.replyToMessageId)
+      : NaN;
+  const replyParams =
+    Number.isFinite(replyMsgId) && replyMsgId > 0
+      ? { message_id: replyMsgId, allow_sending_without_reply: true }
+      : undefined;
 
   if (params.fileId) {
     return callTelegram(method, {
       chat_id: chatId,
       [field]: params.fileId,
       ...(caption ? { caption, parse_mode: "HTML" } : {}),
+      ...(params.mediaType === "video" ? { supports_streaming: true } : {}),
+      ...(replyParams ? { reply_parameters: replyParams } : {}),
       ...(opts.silent ? { disable_notification: true } : {}),
       ...(rm ? { reply_markup: rm } : {}),
     });
@@ -265,6 +276,12 @@ export const sendMedia = async (
     if (caption) {
       form.append("caption", caption);
       form.append("parse_mode", "HTML");
+    }
+    if (params.mediaType === "video") {
+      form.append("supports_streaming", "true");
+    }
+    if (replyParams) {
+      form.append("reply_parameters", JSON.stringify(replyParams));
     }
     if (opts.silent) {
       form.append("disable_notification", "true");
@@ -305,6 +322,97 @@ export const sendMedia = async (
     };
   } catch (error) {
     logger.warn(`${method} xatosi: ${(error as Error).message}`);
+    return { ok: false, description: (error as Error).message };
+  }
+};
+
+/**
+ * Sends 2–10 media files as a single neat Telegram album (`sendMediaGroup`).
+ * Caller must ensure items are either all photo/video OR all document (Telegram API rule).
+ */
+export const sendMediaAlbum = async (
+  chatId: string,
+  items: Array<{
+    mediaType: TelegramMediaType;
+    mediaPath: string;
+    mediaName?: string | null;
+    caption?: string;
+  }>,
+  options?: {
+    replyToMessageId?: number | string | null;
+    silent?: boolean;
+  },
+): Promise<TelegramResult> => {
+  if (!env.botToken) {
+    return { ok: false, description: "BOT_TOKEN sozlanmagan" };
+  }
+  const batch = items.slice(0, 10);
+  if (batch.length < 2) {
+    return { ok: false, description: "Album uchun kamida 2 ta fayl kerak" };
+  }
+
+  try {
+    const form = new FormData();
+    form.append("chat_id", chatId);
+
+    const mediaDescriptor: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < batch.length; i++) {
+      const item = batch[i]!;
+      const buf = await fs.promises.readFile(item.mediaPath);
+      const attachKey = `file${i}`;
+      const filename = item.mediaName?.trim() || path.basename(item.mediaPath);
+      form.append(attachKey, new Blob([buf]), filename);
+
+      const cap = truncateTelegramCaption(item.caption);
+      mediaDescriptor.push({
+        type: item.mediaType,
+        media: `attach://${attachKey}`,
+        ...(item.mediaType === "video" ? { supports_streaming: true } : {}),
+        ...(cap ? { caption: cap, parse_mode: "HTML" } : {}),
+      });
+    }
+
+    form.append("media", JSON.stringify(mediaDescriptor));
+
+    const replyMsgId =
+      options?.replyToMessageId !== undefined && options?.replyToMessageId !== null
+        ? Number(options.replyToMessageId)
+        : NaN;
+    if (Number.isFinite(replyMsgId) && replyMsgId > 0) {
+      form.append(
+        "reply_parameters",
+        JSON.stringify({ message_id: replyMsgId, allow_sending_without_reply: true }),
+      );
+    }
+    if (options?.silent) {
+      form.append("disable_notification", "true");
+    }
+
+    const response = await fetch(`${TELEGRAM_API}/bot${env.botToken}/sendMediaGroup`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(90_000),
+    });
+    const body = (await response.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+      parameters?: { retry_after?: number };
+      result?: Array<{ message_id?: number }>;
+    } | null;
+
+    if (response.ok && body?.ok) {
+      return { ok: true, messageId: body.result?.[0]?.message_id };
+    }
+    const description = body?.description ?? `HTTP ${response.status}`;
+    logger.warn(`sendMediaGroup xatosi: ${description}`);
+    return {
+      ok: false,
+      description,
+      retryAfter: body?.parameters?.retry_after,
+      blocked: isBlockedDescription(description),
+    };
+  } catch (error) {
+    logger.warn(`sendMediaGroup xatosi: ${(error as Error).message}`);
     return { ok: false, description: (error as Error).message };
   }
 };

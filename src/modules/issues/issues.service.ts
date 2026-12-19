@@ -1637,6 +1637,7 @@ export class IssuesService {
             senderName,
             organizationName: orgLabel,
             resolution: resolutionText,
+            resolutionPhotos,
             botUsername: "e_murojaat_bot",
           });
           if (delivered)
@@ -1649,6 +1650,7 @@ export class IssuesService {
           senderName,
           organizationName: orgLabel,
           resolution: resolutionText,
+          resolutionPhotos,
           botUsername: "e_murojaat_bot",
         });
         if (delivered)
@@ -1745,6 +1747,12 @@ export class IssuesService {
           groupReplySentAt: true,
           mahalla: { select: { district: { select: { name: true } } } },
           category: { select: { name: true, orgName: true } },
+          attachments: {
+            where: { purpose: "resolution" },
+            orderBy: { createdAt: "asc" },
+            take: 5,
+            select: { kind: true, path: true, originalName: true },
+          },
         },
       }),
       this.prisma.groupSignal.count({
@@ -1801,6 +1809,7 @@ export class IssuesService {
           entries: resolvedSiblings.map((s) => ({
             organizationName: organizationLabel(s.category, s.mahalla?.district.name),
             resolution: s.resolution?.trim() || "Murojaat hal qilindi",
+            resolutionPhotos: s.attachments,
           })),
           botUsername: "e_murojaat_bot",
         }))
@@ -1854,12 +1863,19 @@ export class IssuesService {
     if (!groupChatId || !messageId) {
       throw new BadRequestException("Guruh xabari ma'lumotlari topilmadi");
     }
+    const resolutionPhotos = await this.prisma.issueAttachment.findMany({
+      where: { issueId: id, purpose: "resolution" },
+      orderBy: { createdAt: "asc" },
+      take: 5,
+      select: { kind: true, path: true, originalName: true },
+    });
     const delivered = await this.notify.sendSignalGroupResolution({
       chatId: groupChatId,
       replyToMessageId: messageId,
       senderName,
       organizationName: organizationLabel(issue.category, issue.mahalla?.district.name),
       resolution: issue.resolution?.trim() || "Murojaat hal qilindi",
+      resolutionPhotos,
       botUsername: "e_murojaat_bot",
     });
     if (delivered) await this.prisma.issue.update({ where: { id }, data: { groupReplySentAt: new Date() } });
@@ -2244,6 +2260,15 @@ export class IssuesService {
         },
       });
 
+      const parentResolutionPhotos = !dto.rejected
+        ? await this.prisma.issueAttachment.findMany({
+            where: { issueId: parentId, purpose: "resolution" },
+            orderBy: { createdAt: "asc" },
+            take: 5,
+            select: { kind: true, path: true, originalName: true },
+          })
+        : [];
+
       for (const duplicate of duplicates) {
         const botDelivered = await this.notify.sendResolution({
           chatId: this.replyChatId(duplicate),
@@ -2252,6 +2277,7 @@ export class IssuesService {
           title: duplicate.title,
           resolution,
           rejected: Boolean(dto.rejected),
+          resolutionPhotos: parentResolutionPhotos,
         });
         if (botDelivered && !dto.rejected) {
           await this.prisma.issue

@@ -1,7 +1,8 @@
+import * as fs from "fs";
 import * as path from "path";
 import { Injectable, Logger } from "@nestjs/common";
 import { env } from "../../config/env.config";
-import { sendMedia } from "../../common/telegram";
+import { sendMedia, sendMediaAlbum, type TelegramMediaType } from "../../common/telegram";
 import { PrismaService } from "../../prisma/prisma.service";
 import { UPLOADS_DIR } from "../uploads/uploads.constants";
 import {
@@ -104,27 +105,104 @@ export class IssueNotifyService {
       };
     }
 
-    const delivered = await this.sendPayload(payload, "Fuqaro bot javobi yuborilmadi");
+    let sentMessageId: string | null = null;
+    const delivered = await this.sendPayload(payload, "Fuqaro bot javobi yuborilmadi", (id) => {
+      sentMessageId = id;
+    });
     if (delivered && !input.rejected && input.resolutionPhotos && input.resolutionPhotos.length > 0) {
-      const photos = input.resolutionPhotos.slice(0, 5);
-      for (let i = 0; i < photos.length; i++) {
-        const att = photos[i]!;
-        const absPath = path.resolve(UPLOADS_DIR, path.basename(att.path));
-        const mediaType =
-          att.kind === "video" ? "video" : att.kind === "document" ? "document" : "photo";
-        const icon = att.kind === "document" ? "📄" : att.kind === "video" ? "🎬" : "📷";
-        await sendMedia(input.chatId, {
-          mediaType,
-          mediaPath: absPath,
-          mediaName: att.originalName ?? att.path,
-          caption:
-            i === 0
-              ? `${icon} <b>${this.escapeHtml(input.publicNo)}</b> — bajarilgan ish bo‘yicha dalil`
-              : undefined,
-        }).catch(() => undefined);
-      }
+      await this.sendResolutionAttachments(input.chatId, input.resolutionPhotos, {
+        replyToMessageId: sentMessageId,
+        caption: `📎 <b>${this.escapeHtml(input.publicNo)}</b> — bajarilgan ish bo‘yicha dalillar`,
+      });
     }
     return delivered;
+  }
+
+  /**
+   * Sends executor's resolution photos, videos, and documents (PDF/Word/Excel) cleanly
+   * to either a citizen's private bot chat or an MFY Telegram group.
+   * Multiple photos/videos are grouped into a single neat Telegram album (with per-file fallback);
+   * documents are sent separately as downloadable files (Telegram API disallows mixing documents with photos).
+   */
+  private async sendResolutionAttachments(
+    chatId: string,
+    attachments: Array<{ kind: string; path: string; originalName?: string | null }>,
+    options: {
+      replyToMessageId?: string | number | null;
+      caption?: string;
+    } = {},
+  ): Promise<void> {
+    if (!chatId || !attachments || attachments.length === 0) return;
+
+    const prepared: Array<{
+      mediaType: TelegramMediaType;
+      mediaPath: string;
+      mediaName: string;
+    }> = [];
+    const seenPaths = new Set<string>();
+
+    for (const att of attachments.slice(0, 10)) {
+      if (!att?.path) continue;
+      const absPath = path.resolve(UPLOADS_DIR, path.basename(att.path));
+      if (seenPaths.has(absPath)) continue;
+      if (!fs.existsSync(absPath)) {
+        this.logger.warn(`Dalil fayli diskda topilmadi: ${absPath}`);
+        continue;
+      }
+      seenPaths.add(absPath);
+      const mediaType: TelegramMediaType =
+        att.kind === "video" ? "video" : att.kind === "document" ? "document" : "photo";
+      prepared.push({
+        mediaType,
+        mediaPath: absPath,
+        mediaName: att.originalName?.trim() || path.basename(att.path),
+      });
+    }
+
+    if (prepared.length === 0) return;
+
+    const visuals = prepared.filter((p) => p.mediaType === "photo" || p.mediaType === "video");
+    const documents = prepared.filter((p) => p.mediaType === "document");
+    let captionUsed = false;
+
+    const sendBatch = async (
+      group: Array<{ mediaType: TelegramMediaType; mediaPath: string; mediaName: string }>,
+    ) => {
+      if (group.length === 0) return;
+      const cap = !captionUsed ? options.caption : undefined;
+      if (group.length >= 2) {
+        const res = await sendMediaAlbum(
+          chatId,
+          group.map((item, idx) => ({
+            mediaType: item.mediaType,
+            mediaPath: item.mediaPath,
+            mediaName: item.mediaName,
+            caption: idx === 0 ? cap : undefined,
+          })),
+          { replyToMessageId: options.replyToMessageId },
+        );
+        if (res.ok) {
+          if (cap) captionUsed = true;
+          return;
+        }
+        // Fallback: send one-by-one so no file is dropped if album fails
+      }
+      for (let i = 0; i < group.length; i++) {
+        const item = group[i]!;
+        const itemCap = !captionUsed && i === 0 ? options.caption : undefined;
+        const single = await sendMedia(chatId, {
+          mediaType: item.mediaType,
+          mediaPath: item.mediaPath,
+          mediaName: item.mediaName,
+          caption: itemCap,
+          replyToMessageId: options.replyToMessageId,
+        }).catch(() => ({ ok: false }));
+        if (single.ok && itemCap) captionUsed = true;
+      }
+    };
+
+    await sendBatch(visuals);
+    await sendBatch(documents);
   }
 
   async sendSignalGroupResolution(input: {
@@ -133,6 +211,7 @@ export class IssueNotifyService {
     senderName: string | null;
     organizationName: string;
     resolution: string;
+    resolutionPhotos?: Array<{ kind: string; path: string; originalName?: string | null }>;
     botUsername?: string;
   }): Promise<boolean> {
     if (!env.botToken || !input.chatId) return false;
@@ -149,7 +228,8 @@ export class IssueNotifyService {
       `<blockquote>Rasmiy murojaat yuborish uchun botimizdan foydalaning: @${this.escapeHtml(botUser)}</blockquote>`,
     ].join("\n");
 
-    return this.sendPayload(
+    let sentMsgId: string | null = null;
+    const delivered = await this.sendPayload(
       {
         chat_id: input.chatId,
         text,
@@ -161,14 +241,30 @@ export class IssueNotifyService {
         },
       },
       "Guruh reply xabari yuborilmadi",
+      (id) => {
+        sentMsgId = id;
+      },
     );
+
+    if (delivered && input.resolutionPhotos && input.resolutionPhotos.length > 0) {
+      await this.sendResolutionAttachments(input.chatId, input.resolutionPhotos, {
+        replyToMessageId: sentMsgId ?? msgId,
+        caption: `📎 <b>${this.escapeHtml(input.organizationName || "Mas’ul tashkilot")}</b> — tasdiqlovchi dalillar`,
+      });
+    }
+
+    return delivered;
   }
 
   async sendCombinedSignalGroupResolution(input: {
     chatId: string;
     replyToMessageId: string | number;
     senderName: string | null;
-    entries: Array<{ organizationName: string; resolution: string }>;
+    entries: Array<{
+      organizationName: string;
+      resolution: string;
+      resolutionPhotos?: Array<{ kind: string; path: string; originalName?: string | null }>;
+    }>;
     botUsername?: string;
   }): Promise<boolean> {
     if (!env.botToken || !input.chatId || input.entries.length === 0) return false;
@@ -182,6 +278,7 @@ export class IssueNotifyService {
         senderName: input.senderName,
         organizationName: input.entries[0].organizationName,
         resolution: input.entries[0].resolution,
+        resolutionPhotos: input.entries[0].resolutionPhotos,
         botUsername: input.botUsername,
       });
     }
@@ -208,7 +305,8 @@ export class IssueNotifyService {
       text = buildText(Math.max(80, Math.floor(2400 / input.entries.length)));
     }
 
-    return this.sendPayload(
+    let sentMsgId: string | null = null;
+    const delivered = await this.sendPayload(
       {
         chat_id: input.chatId,
         text,
@@ -220,7 +318,22 @@ export class IssueNotifyService {
         },
       },
       "Guruh birlashgan reply xabari yuborilmadi",
+      (id) => {
+        sentMsgId = id;
+      },
     );
+
+    if (delivered) {
+      const allPhotos = input.entries.flatMap((e) => e.resolutionPhotos ?? []);
+      if (allPhotos.length > 0) {
+        await this.sendResolutionAttachments(input.chatId, allPhotos, {
+          replyToMessageId: sentMsgId ?? msgId,
+          caption: "📎 Mas’ul tashkilotlar taqdim etgan tasdiqlovchi dalillar",
+        });
+      }
+    }
+
+    return delivered;
   }
 
   async postComment(input: {
