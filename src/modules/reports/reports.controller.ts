@@ -19,7 +19,9 @@ import { ReportsResolutionsService } from "./reports-resolutions.service";
 import { ReportsMahallaService } from "./reports-mahalla.service";
 import { ReportsHotspotService } from "./reports-hotspot.service";
 import { ReportsTimeAiService } from "./reports-time-ai.service";
+import { ReportsAppInstallsService } from "./reports-app-installs.service";
 import {
+  AppInstallsQuery,
   DailyQuery,
   HotspotAdviceQuery,
   MahallaAnalyticsQuery,
@@ -45,6 +47,7 @@ export class ReportsController {
     private readonly resolutionsService: ReportsResolutionsService,
     private readonly mahallaService: ReportsMahallaService,
     private readonly hotspotService: ReportsHotspotService,
+    private readonly appInstalls: ReportsAppInstallsService,
   ) {}
 
   @Get("territory-matrix")
@@ -127,6 +130,24 @@ export class ReportsController {
   @RequirePermissions("reports.view")
   mobile(@CurrentUser() user: RequestUser, @Query() query: ReportQuery) {
     return this.reports.mobileMetrics(toScope(user), query);
+  }
+
+  /**
+   * ILOVA FOYDALANUVCHILARI — MFY KESIMIDA.
+   *
+   * ⚠️ `mobile` DAN ALOHIDA: u MUROJAATLARNI sanaydi (ilovadan
+   * kelgan murojaat nechta), bu esa ODAMLARNI (ilovaga nechta
+   * fuqaro kirgan) va hududga ajratib beradi. Bitta endpointga
+   * qo'shilsa, ikki xil "jami" bitta javobda yonma-yon turib,
+   * qaysi biri nimani sanashi tushunarsiz bo'lardi.
+   */
+  @Get("app-installs")
+  @RequirePermissions("reports.view")
+  appInstallsReport(
+    @CurrentUser() user: RequestUser,
+    @Query() query: AppInstallsQuery,
+  ) {
+    return this.appInstalls.appInstalls(toScope(user), query);
   }
 
   /**
@@ -327,6 +348,17 @@ export class ReportsController {
   ): Promise<void> {
     this.hotspotService.assertCanAccess(user);
     const { filename, file } = await this.hotspotService.exportTerritoryMatrixXlsx(toScope(user), query);
+    this.sendFile(response, filename, file);
+  }
+
+  @Get("export/app-installs")
+  @RequirePermissions("reports.view")
+  async exportAppInstalls(
+    @CurrentUser() user: RequestUser,
+    @Query() query: AppInstallsQuery,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { filename, file } = await this.appInstalls.exportXlsx(toScope(user), query);
     this.sendFile(response, filename, file);
   }
 

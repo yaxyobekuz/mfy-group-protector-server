@@ -2,6 +2,7 @@ import { Transform, Type } from "class-transformer";
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsISO8601,
   IsInt,
   IsOptional,
@@ -123,4 +124,25 @@ export class HotspotAdviceQuery {
   @IsOptional() @IsString() @MaxLength(20) period?: "today" | "week";
   @IsOptional() @IsString() @MaxLength(64) districtId?: string;
   @IsOptional() @Transform(toOptionalBool) @IsBoolean() refresh?: boolean;
+}
+
+/**
+ * ILOVA FOYDALANUVCHILARI KESIMI.
+ *
+ * ⚠️ `channel` — `IsEnum` EMAS, QO'LDA RO'YXAT: bu qiymatlar bazada
+ * ustun emas, ikki ustunning BORLIGIDAN kelib chiqadi
+ * (`googleId`/`appleId` yoki `telegramId`). Prisma enum'iga
+ * bog'lansa, sxema o'zgarganda jim buzilardi.
+ *
+ * ⚠️ SANA `IsISO8601` EMAS: panel "barcha vaqt" uchun `all` yuboradi
+ * (`MahallaAnalyticsQuery` bilan ayni sabab) va qat'iy validatsiya
+ * uni 400 bilan qaytarardi.
+ */
+export class AppInstallsQuery {
+  @IsOptional() @IsString() @MaxLength(40) from?: string;
+  @IsOptional() @IsString() @MaxLength(40) to?: string;
+  @IsOptional() @IsString() @MaxLength(64) districtId?: string;
+  @IsOptional() @IsString() @MaxLength(64) mahallaId?: string;
+  @IsOptional() @IsIn(["all", "mobile", "miniapp"]) channel?: "all" | "mobile" | "miniapp";
+  @IsOptional() @IsString() @MaxLength(120) search?: string;
 }
